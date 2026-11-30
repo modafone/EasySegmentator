@@ -1,0 +1,14 @@
+# torch / torchvision are NOT listed here: install them first from the PyTorch index
+# (CPU or CUDA build), see setup.bat / README.
+#
+# Versions in comments are the ones the test suite was run with.
+transformers==5.24.1     # SAM3 classes (Sam3Model, Sam3TrackerModel); API-sensitive, pinned
+pyqtgraph==0.14.0        # 3D view uses its shader API; pinned
+PySide6>=6.8,<7          # 6.12.0
+PyOpenGL>=3.1.7          # 3.1.10
+pydicom>=3.0,<4          # 3.0.2
+python-gdcm>=3.0.24      # 3.2.6  decoder for JPEG / JPEG-LS compressed DICOM
+scikit-image>=0.25       # 0.26.0 marching cubes for the 3D view
+scipy>=1.13              # 1.18.1
+numpy>=2.0               # 2.5.5
+pillow>=11               # 13.0.0
