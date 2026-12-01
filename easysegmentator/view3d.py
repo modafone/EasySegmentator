@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 from .imaging import ImageItem
 from .volume import build_label_volume, build_meshes, stack_spacing, volume_size
 
-NO_STACK_TEXT = "3D表示は、同じ大きさの画像を 2 枚以上読み込むと利用できます"
+NO_STACK_TEXT = "The 3D view needs two or more images of the same size"
 
 
 class View3D(QtWidgets.QWidget):
@@ -30,7 +30,7 @@ class View3D(QtWidgets.QWidget):
             self.view.setBackgroundColor((24, 24, 28))
             layout.addWidget(self.view, 1)
         except Exception as exc:  # OpenGL is not available on this machine
-            self.info.setText(f"3D表示を初期化できませんでした（OpenGL が利用できません）\n{type(exc).__name__}: {exc}")
+            self.info.setText(f"The 3D view could not be initialised (OpenGL is not available)\n{type(exc).__name__}: {exc}")
         layout.addWidget(self.info)
         self._mesh_items: list = []
         self._frame_item = None
@@ -86,8 +86,8 @@ class View3D(QtWidgets.QWidget):
         self.mesh_count = len(meshes)
         segmented = sum(1 for s in stack if s.masks)
         self.info.setText(
-            f"{len(stack)} 枚中 {segmented} 枚にマスク ／ {len(meshes)} オブジェクト ／ "
-            f"画像の間隔 {dz:.2f} {unit}".rstrip() + ("" if meshes else " ／ セグメンテーションを実行すると表示されます")
+            f"Masks on {segmented} of {len(stack)} images  |  {len(meshes)} object(s)  |  "
+            f"image spacing {dz:.2f} {unit}".rstrip() + ("" if meshes else "  |  run a segmentation to see the result")
         )
         if self.view is None:
             return

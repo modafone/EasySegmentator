@@ -35,16 +35,16 @@ def _explain_load_error(model_id: str, exc: Exception) -> str:
     low = text.lower()
     if "gated" in low or "401" in low or "403" in low or "restricted" in low:
         return (
-            f"モデル「{model_id}」をダウンロードできませんでした（アクセス権がありません）。\n\n"
-            "facebook/sam3 は利用申請が必要なモデルです。\n"
-            "1. https://huggingface.co/facebook/sam3 で利用申請を行い、承認を受ける\n"
-            "2. https://huggingface.co/settings/tokens でアクセストークン（Read）を作成する\n"
-            "3. メニュー［モデル］→［Hugging Face トークンを設定］でトークンを登録する\n\n"
-            f"詳細: {text}"
+            f"The model '{model_id}' could not be downloaded (access denied).\n\n"
+            "facebook/sam3 is a gated model: access has to be requested first.\n"
+            "1. Request access at https://huggingface.co/facebook/sam3 and wait for the approval\n"
+            "2. Create an access token (Read) at https://huggingface.co/settings/tokens\n"
+            "3. Register the token with the menu Model > Set Hugging Face token...\n\n"
+            f"Details: {text}"
         )
     if "connection" in low or "offline" in low or "timed out" in low or "resolve" in low:
-        return f"モデル「{model_id}」を取得できませんでした。ネットワーク接続を確認してください。\n\n詳細: {text}"
-    return f"モデル「{model_id}」を読み込めませんでした。\n\n詳細: {text}"
+        return f"The model '{model_id}' could not be fetched. Check the network connection.\n\nDetails: {text}"
+    return f"The model '{model_id}' could not be loaded.\n\nDetails: {text}"
 
 
 def _to_numpy(value) -> np.ndarray:
@@ -93,7 +93,7 @@ class Sam3Engine:
     def ensure_tracker(self, status=None):
         if self.tracker is None:
             if status:
-                status("SAM3 モデル（point / box / 全自動用）を読み込み中… 初回はダウンロードに時間がかかります")
+                status("Loading the SAM3 model (point / box / automatic)... The first run downloads it, which takes a while")
             from transformers import Sam3TrackerModel, Sam3TrackerProcessor
 
             self.tracker, self.tracker_processor = self._from_pretrained(Sam3TrackerModel, Sam3TrackerProcessor)
@@ -102,7 +102,7 @@ class Sam3Engine:
     def ensure_concept(self, status=None):
         if self.concept is None:
             if status:
-                status("SAM3 モデル（text 用）を読み込み中… 初回はダウンロードに時間がかかります")
+                status("Loading the SAM3 model (text)... The first run downloads it, which takes a while")
             from transformers import Sam3Model, Sam3Processor
 
             self.concept, self.concept_processor = self._from_pretrained(Sam3Model, Sam3Processor)

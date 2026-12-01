@@ -306,7 +306,7 @@ def load_dicom(path: str) -> list[ImageItem]:
         if "TransferSyntaxUID" not in ds.file_meta:
             ds.file_meta.TransferSyntaxUID = ImplicitVRLittleEndian
     if "PixelData" not in ds:
-        raise ValueError("画素データを含まないファイルです")
+        raise ValueError("The file contains no pixel data")
 
     arr = ds.pixel_array
     samples = int(getattr(ds, "SamplesPerPixel", 1) or 1)
@@ -441,7 +441,7 @@ def load_nifti(path: str) -> list[ImageItem]:
     try:
         import nibabel as nib
     except ImportError as exc:
-        raise RuntimeError("NIfTI の読み込みには nibabel が必要です（setup.bat を再実行してください）") from exc
+        raise RuntimeError("nibabel is required to read NIfTI files (run setup.bat again)") from exc
 
     try:
         img = nib.load(path, mmap=False)
@@ -458,12 +458,12 @@ def load_nifti(path: str) -> list[ImageItem]:
     if raw.ndim > 3:  # drop singleton dimensions after the third (e.g. x, y, z, 1, n)
         raw = raw.reshape(raw.shape[:3] + tuple(n for n in raw.shape[3:] if n != 1))
     if raw.ndim < 2 or raw.ndim > 4:
-        raise ValueError(f"{raw.ndim} 次元の NIfTI には対応していません（2〜4 次元のみ）")
+        raise ValueError(f"{raw.ndim}-dimensional NIfTI files are not supported (2 to 4 dimensions only)")
     if raw.ndim == 2:
         raw = raw[:, :, None]
     volumes = [raw] if raw.ndim == 3 else [raw[..., t] for t in range(raw.shape[3])]
     if raw.size == 0:
-        raise ValueError("画素データが空です")
+        raise ValueError("The pixel data is empty")
 
     affine = getattr(img, "affine", None)
     h, v, flip_h, flip_v, reverse = _nifti_layout(affine)

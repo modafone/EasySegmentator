@@ -64,7 +64,7 @@ def test_embedding_cache_is_keyed_and_bounded(tiny_engine, rgb):
 
 def test_load_failure_is_explained():
     gated = OSError("You are trying to access a gated repo. 401 Client Error. Access to model facebook/sam3 is restricted.")
-    assert "利用申請" in _explain_load_error("facebook/sam3", gated)
-    assert "ネットワーク" in _explain_load_error("facebook/sam3", OSError("Connection error"))
+    assert "Request access" in _explain_load_error("facebook/sam3", gated)
+    assert "network connection" in _explain_load_error("facebook/sam3", OSError("Connection error"))
     with pytest.raises(ModelLoadError):
         Sam3Engine(model_id="/nonexistent/model/folder", device="cpu").ensure_tracker()

@@ -379,7 +379,7 @@ def test_nifti_volume_in_the_gui(empty_win, tmp_path):
     assert [len(it.masks) for it in win.items] == [1, 1, 1, 0, 0]
     win._rebuild_3d()
     assert win.view3d.mesh_count == 1
-    assert "5 枚中 3 枚" in win.view3d.info.text() and "3.00 mm" in win.view3d.info.text()
+    assert "Masks on 3 of 5 images" in win.view3d.info.text() and "3.00 mm" in win.view3d.info.text()
     assert win.view3d._size == pytest.approx((64 * 0.5, 48 * 0.5, 5 * 3.0))
 
     written = win.save_masks(str(tmp_path / "out"), SaveOptions(binary=True, label=False), confirm=False)
@@ -401,7 +401,7 @@ def test_masks_of_ordinary_images_are_stacked_in_3d(empty_win, tmp_path):
 
     win.set_index(1)
     assert win.current.name == "img0.png" and win.spin_gap.isEnabled()
-    assert "4 枚中 0 枚" in win.view3d.info.text()
+    assert "Masks on 0 of 4 images" in win.view3d.info.text()
     for it in win.items[1:4]:
         it.boxes = [BoxPrompt(10, 10, 50, 40)]
     win.btn_run_all.click()
@@ -409,7 +409,7 @@ def test_masks_of_ordinary_images_are_stacked_in_3d(empty_win, tmp_path):
     assert [len(it.masks) for it in win.items] == [0, 1, 1, 1, 0]
     win._rebuild_3d()
     assert win.view3d.mesh_count == 1  # the three masks form one object
-    assert "4 枚中 3 枚" in win.view3d.info.text() and "1.00 px" in win.view3d.info.text()
+    assert "Masks on 3 of 4 images" in win.view3d.info.text() and "1.00 px" in win.view3d.info.text()
     assert win.view3d._size == pytest.approx((80, 60, 4))
 
     win.spin_gap.setValue(10)  # distance between the images

@@ -26,33 +26,33 @@ from .view3d import View3D
 from .volume import has_physical_spacing
 
 FILE_FILTER = (
-    "画像 / DICOM / NIfTI (" + " ".join(f"*{e}" for e in sorted(COLOR_EXTS | DICOM_EXTS | NIFTI_EXTS))
-    + ");;すべてのファイル (*)"
+    "Images / DICOM / NIfTI (" + " ".join(f"*{e}" for e in sorted(COLOR_EXTS | DICOM_EXTS | NIFTI_EXTS))
+    + ");;All files (*)"
 )
-CT_PRESETS = [("脳", 40, 80), ("縦隔", 40, 400), ("腹部", 50, 350), ("肺", -600, 1500), ("骨", 400, 1800)]  # WL, WW
-MODE_LABELS = {MODE_AUTO: "全自動", MODE_POINT: "Point", MODE_BOX: "Bounding box", MODE_TEXT: "Text"}
-HELP_TEXT = """<b>画像の切り替え</b><br>
-Previous Image / Next Image ボタン、PageUp / PageDown、Ctrl + ホイール、または左の一覧をクリック<br><br>
-<b>2D 表示</b><br>
-ホイール: 拡大・縮小 ／ 中ボタンドラッグ: 移動（全自動・Text モードでは左ドラッグでも移動）<br><br>
-<b>Bounding box モード</b><br>
-ドラッグ: 新しい box を入力<br>
-box の辺・角をドラッグ: その辺・角の位置を変更<br>
-Shift + box 内をドラッグ: box 全体を移動<br>
-クリック: box を選択 ／ 右クリック・Delete: box を削除<br>
-box は画像ごとに保持され、画像を切り替えても消えません。<br>
-「前の画像からコピー」「次の画像からコピー」で隣の画像の box を現在の画像にコピーできます。<br><br>
-<b>Point モード</b><br>
-左クリック: 対象（＋） ／ 右クリック: 対象外（−） ／ Ctrl + クリック: 点を削除<br>
-同じオブジェクト番号の点が 1 つのマスクになります。<br><br>
-<b>Text モード</b><br>
-英語の短い名詞句（例: liver, red car）を入力して実行すると、一致するすべての物体を抽出します。<br><br>
-<b>表示条件（DICOM / NIfTI など）</b><br>
-Window Width (WW) / Window Level (WL) を変更できます。SAM3 には表示中の濃淡に変換した画像が入力されます。<br><br>
-<b>3D 表示</b><br>
-読み込んだ画像のマスクを一覧の順に積み上げて表示します。DICOM シリーズ・NIfTI ボリュームはそのスライスを、
-それ以外は表示中の画像と同じ大きさの画像を積み上げます（間隔は「3D: 画像の間隔」で指定）。<br>
-左ドラッグ: 回転 ／ ホイール: 拡大・縮小 ／ 中ボタンドラッグ: 移動"""
+CT_PRESETS = [("Brain", 40, 80), ("Mediastinum", 40, 400), ("Abdomen", 50, 350), ("Lung", -600, 1500), ("Bone", 400, 1800)]  # WL, WW
+MODE_LABELS = {MODE_AUTO: "Automatic", MODE_POINT: "Point", MODE_BOX: "Bounding box", MODE_TEXT: "Text"}
+HELP_TEXT = """<b>Switching images</b><br>
+Previous Image / Next Image buttons, PageUp / PageDown, Ctrl + wheel, or click the list on the left<br><br>
+<b>2D view</b><br>
+Wheel: zoom / Middle button drag: pan (in Automatic and Text mode, left drag pans as well)<br><br>
+<b>Bounding box mode</b><br>
+Drag: draw a new box<br>
+Drag an edge or a corner of a box: move that edge / corner<br>
+Shift + drag inside a box: move the whole box<br>
+Click: select a box / Right click or Delete: delete a box<br>
+Boxes are kept per image; they are not lost when you switch images.<br>
+"Copy from previous image" / "Copy from next image" copy the boxes of the neighbouring image to the current image.<br><br>
+<b>Point mode</b><br>
+Left click: include (+) / Right click: exclude (-) / Ctrl + click: delete a point<br>
+The points with the same object number give one mask.<br><br>
+<b>Text mode</b><br>
+Enter a short English noun phrase (e.g. liver, red car) and run: every matching object is extracted.<br><br>
+<b>Display window (DICOM / NIfTI)</b><br>
+Window Width (WW) and Window Level (WL) can be changed. SAM3 receives the image as it is displayed.<br><br>
+<b>3D view</b><br>
+The masks of the loaded images are stacked in list order. For a DICOM series / NIfTI volume its slices are stacked;
+otherwise the images of the same size as the current image are stacked (distance: "3D: image spacing").<br>
+Left drag: rotate / Wheel: zoom / Middle button drag: pan"""
 
 
 class Worker(QtCore.QThread):
@@ -76,7 +76,7 @@ class Worker(QtCore.QThread):
         except Exception as exc:
             text = f"{type(exc).__name__}: {exc}"
             if "out of memory" in text.lower():
-                text = "メモリが不足しました。他のアプリケーションを終了するか、全自動モードの点数を減らしてください。\n\n" + text
+                text = "Out of memory. Close other applications, or reduce the grid points of the Automatic mode.\n\n" + text
             self.failed.emit(text + "\n\n" + traceback.format_exc(limit=8))
         else:
             self.done.emit(result)
@@ -136,35 +136,35 @@ class FloatSlider(QtWidgets.QWidget):
 class SaveDialog(QtWidgets.QDialog):
     def __init__(self, parent, out_dir: str, current_has_masks: bool):
         super().__init__(parent)
-        self.setWindowTitle("マスク画像を保存")
+        self.setWindowTitle("Save mask images")
         self.setMinimumWidth(560)
         form = QtWidgets.QVBoxLayout(self)
 
         row = QtWidgets.QHBoxLayout()
         self.edit_dir = QtWidgets.QLineEdit(out_dir)
-        browse = QtWidgets.QPushButton("参照…")
+        browse = QtWidgets.QPushButton("Browse...")
         browse.clicked.connect(self._browse)
-        row.addWidget(QtWidgets.QLabel("保存先フォルダ:"))
+        row.addWidget(QtWidgets.QLabel("Output folder:"))
         row.addWidget(self.edit_dir, 1)
         row.addWidget(browse)
         form.addLayout(row)
 
-        target = QtWidgets.QGroupBox("対象")
+        target = QtWidgets.QGroupBox("Images")
         tl = QtWidgets.QVBoxLayout(target)
-        self.rad_all = QtWidgets.QRadioButton("マスクのあるすべての画像")
-        self.rad_current = QtWidgets.QRadioButton("現在表示中の画像のみ")
+        self.rad_all = QtWidgets.QRadioButton("All images that have masks")
+        self.rad_current = QtWidgets.QRadioButton("Current image only")
         self.rad_current.setEnabled(current_has_masks)
         self.rad_all.setChecked(True)
         tl.addWidget(self.rad_all)
         tl.addWidget(self.rad_current)
         form.addWidget(target)
 
-        kinds = QtWidgets.QGroupBox("保存する画像（PNG）")
+        kinds = QtWidgets.QGroupBox("Files to save (PNG)")
         kl = QtWidgets.QVBoxLayout(kinds)
-        self.chk_binary = QtWidgets.QCheckBox("2値マスク  <画像名>_mask.png（全オブジェクト: 255 / 背景: 0）")
-        self.chk_label = QtWidgets.QCheckBox("ラベル画像  <画像名>_label.png（画素値 = オブジェクト番号 / 背景: 0）")
-        self.chk_object = QtWidgets.QCheckBox("オブジェクト別マスク  <画像名>_objNNN.png（オブジェクトごとに 1 枚）")
-        self.chk_overlay = QtWidgets.QCheckBox("重ね合わせ画像  <画像名>_overlay.png（表示中の画像にマスクを着色）")
+        self.chk_binary = QtWidgets.QCheckBox("Binary mask:  <image name>_mask.png  (all objects: 255, background: 0)")
+        self.chk_label = QtWidgets.QCheckBox("Label image:  <image name>_label.png  (pixel value = object number, background: 0)")
+        self.chk_object = QtWidgets.QCheckBox("Mask per object:  <image name>_objNNN.png  (one file per object)")
+        self.chk_overlay = QtWidgets.QCheckBox("Overlay:  <image name>_overlay.png  (masks drawn on the displayed image)")
         self.chk_binary.setChecked(True)
         self.chk_label.setChecked(True)
         for chk in (self.chk_binary, self.chk_label, self.chk_object, self.chk_overlay):
@@ -179,7 +179,7 @@ class SaveDialog(QtWidgets.QDialog):
         form.addWidget(buttons)
 
     def _browse(self):
-        path = QtWidgets.QFileDialog.getExistingDirectory(self, "保存先フォルダ", self.edit_dir.text())
+        path = QtWidgets.QFileDialog.getExistingDirectory(self, "Output folder", self.edit_dir.text())
         if path:
             self.edit_dir.setText(path)
 
@@ -219,8 +219,8 @@ class MainWindow(QtWidgets.QMainWindow):
         left = QtWidgets.QWidget()
         ll = QtWidgets.QVBoxLayout(left)
         row = QtWidgets.QHBoxLayout()
-        self.btn_open = QtWidgets.QPushButton("画像を開く…")
-        self.btn_open_dir = QtWidgets.QPushButton("フォルダを開く…")
+        self.btn_open = QtWidgets.QPushButton("Open images...")
+        self.btn_open_dir = QtWidgets.QPushButton("Open folder...")
         self.btn_open.clicked.connect(self.open_files_dialog)
         self.btn_open_dir.clicked.connect(self.open_folder_dialog)
         row.addWidget(self.btn_open)
@@ -247,8 +247,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.canvas.hovered.connect(self._on_hover)
         self.canvas.navigate.connect(self.step)
         self.view3d = View3D()
-        box2d = self._titled("2D 表示（セグメンテーション操作）", self.canvas)
-        box3d = self._titled("3D 表示（各画像のマスクを積み上げ）", self.view3d)
+        box2d = self._titled("2D view (segmentation)", self.canvas)
+        box3d = self._titled("3D view (stacked masks of the images)", self.view3d)
         self.views = QtWidgets.QSplitter(Qt.Orientation.Horizontal)
         self.views.addWidget(box2d)
         self.views.addWidget(box3d)
@@ -267,7 +267,7 @@ class MainWindow(QtWidgets.QMainWindow):
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(self.panel)
-        self.btn_save = QtWidgets.QPushButton("マスク画像を保存…")
+        self.btn_save = QtWidgets.QPushButton("Save mask images...")
         self.btn_save.setMinimumHeight(34)
         self.btn_save.clicked.connect(self.save_dialog)
         right = QtWidgets.QWidget()
@@ -275,7 +275,7 @@ class MainWindow(QtWidgets.QMainWindow):
         rl.setContentsMargins(0, 0, 4, 4)
         rl.addWidget(scroll, 1)
         rl.addWidget(self.btn_save)  # outside the scroll area: always visible
-        right.setMinimumWidth(380)
+        right.setMinimumWidth(max(380, self.panel.minimumSizeHint().width() + 30))  # + scroll bar / margins
 
         main = QtWidgets.QSplitter(Qt.Orientation.Horizontal)
         main.addWidget(left)
@@ -312,7 +312,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return label
 
     def _build_segmentation_group(self) -> QtWidgets.QGroupBox:
-        group = QtWidgets.QGroupBox("セグメンテーション（SAM3）")
+        group = QtWidgets.QGroupBox("Segmentation (SAM3)")
         gl = QtWidgets.QVBoxLayout(group)
         row = QtWidgets.QHBoxLayout()
         self.mode_buttons: dict[str, QtWidgets.QRadioButton] = {}
@@ -337,10 +337,10 @@ class MainWindow(QtWidgets.QMainWindow):
             spin.setRange(0.0, 1.0)
             spin.setSingleStep(0.01)
             spin.setValue(value)
-        form.addRow("格子点数（1 辺）:", self.spin_grid)
-        form.addRow("IoU 予測しきい値:", self.spin_iou)
-        form.addRow("安定度しきい値:", self.spin_stab)
-        form.addRow(self._hint("画像全体に格子状の点を置き、見つかった物体をすべて抽出します。"))
+        form.addRow("Grid points per side:", self.spin_grid)
+        form.addRow("Predicted IoU threshold:", self.spin_iou)
+        form.addRow("Stability score threshold:", self.spin_stab)
+        form.addRow(self._hint("Places a regular grid of points over the whole image and extracts every object found."))
         self.stack.addWidget(page)
 
         # point
@@ -350,78 +350,78 @@ class MainWindow(QtWidgets.QMainWindow):
         self.spin_object = QtWidgets.QSpinBox()
         self.spin_object.setRange(1, 999)
         self.spin_object.valueChanged.connect(lambda v: setattr(self.canvas, "current_object", v))
-        btn_new_object = QtWidgets.QPushButton("次のオブジェクト")
+        btn_new_object = QtWidgets.QPushButton("Next object")
         btn_new_object.clicked.connect(self._next_object)
-        row.addWidget(QtWidgets.QLabel("オブジェクト番号:"))
+        row.addWidget(QtWidgets.QLabel("Object number:"))
         row.addWidget(self.spin_object)
         row.addWidget(btn_new_object)
         vl.addLayout(row)
-        btn_clear_points = QtWidgets.QPushButton("点をすべて消去")
+        btn_clear_points = QtWidgets.QPushButton("Clear all points")
         btn_clear_points.clicked.connect(self._clear_points)
         vl.addWidget(btn_clear_points)
-        vl.addWidget(self._hint("左クリック: 対象（＋） ／ 右クリック: 対象外（−） ／ Ctrl + クリック: 点を削除"))
+        vl.addWidget(self._hint("Left click: include (+)  /  Right click: exclude (-)  /  Ctrl + click: delete a point"))
         self.stack.addWidget(page)
 
         # bounding box
         page = QtWidgets.QWidget()
         vl = QtWidgets.QVBoxLayout(page)
         row = QtWidgets.QHBoxLayout()
-        self.btn_copy_prev = QtWidgets.QPushButton("前の画像からコピー")
-        self.btn_copy_next = QtWidgets.QPushButton("次の画像からコピー")
-        self.btn_copy_prev.setToolTip("前の画像に入力済みの bounding box を、現在表示中の画像にコピーします")
-        self.btn_copy_next.setToolTip("次の画像に入力済みの bounding box を、現在表示中の画像にコピーします")
+        self.btn_copy_prev = QtWidgets.QPushButton("Copy from previous image")
+        self.btn_copy_next = QtWidgets.QPushButton("Copy from next image")
+        self.btn_copy_prev.setToolTip("Copy the bounding boxes of the previous image to the image currently displayed")
+        self.btn_copy_next.setToolTip("Copy the bounding boxes of the next image to the image currently displayed")
         self.btn_copy_prev.clicked.connect(lambda: self.copy_boxes_from(-1))
         self.btn_copy_next.clicked.connect(lambda: self.copy_boxes_from(1))
         row.addWidget(self.btn_copy_prev)
         row.addWidget(self.btn_copy_next)
         vl.addLayout(row)
         row = QtWidgets.QHBoxLayout()
-        self.btn_delete_box = QtWidgets.QPushButton("選択中の box を削除")
+        self.btn_delete_box = QtWidgets.QPushButton("Delete selected box")
         self.btn_delete_box.clicked.connect(self.canvas.delete_selected_box)
-        btn_clear_boxes = QtWidgets.QPushButton("box をすべて消去")
+        btn_clear_boxes = QtWidgets.QPushButton("Clear all boxes")
         btn_clear_boxes.clicked.connect(self._clear_boxes)
         row.addWidget(self.btn_delete_box)
         row.addWidget(btn_clear_boxes)
         vl.addLayout(row)
         self.lbl_boxes = QtWidgets.QLabel("")
         vl.addWidget(self.lbl_boxes)
-        vl.addWidget(self._hint("ドラッグ: 入力 ／ 辺・角をドラッグ: 位置を変更 ／ Shift + ドラッグ: 移動 ／ 右クリック: 削除"))
+        vl.addWidget(self._hint("Drag: draw  /  Drag an edge or corner: adjust  /  Shift + drag: move  /  Right click: delete"))
         self.stack.addWidget(page)
 
         # text
         page = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(page)
         self.edit_text = QtWidgets.QLineEdit()
-        self.edit_text.setPlaceholderText("例: liver, kidney, red car")
+        self.edit_text.setPlaceholderText("e.g. liver, kidney, red car")
         self.edit_text.returnPressed.connect(lambda: self.run_segmentation(False))
         self.spin_text_thr = QtWidgets.QDoubleSpinBox()
         self.spin_text_thr.setRange(0.0, 1.0)
         self.spin_text_thr.setSingleStep(0.05)
         self.spin_text_thr.setValue(0.5)
-        form.addRow("テキスト:", self.edit_text)
-        form.addRow("検出しきい値:", self.spin_text_thr)
-        form.addRow(self._hint("英語の短い名詞句で指定します。一致する物体をすべて抽出します。"))
+        form.addRow("Text:", self.edit_text)
+        form.addRow("Detection threshold:", self.spin_text_thr)
+        form.addRow(self._hint("Enter a short English noun phrase. Every matching object is extracted."))
         self.stack.addWidget(page)
 
-        self.chk_append = QtWidgets.QCheckBox("既存の結果に追加する（オフ: 置き換え）")
+        self.chk_append = QtWidgets.QCheckBox("Add to existing results (off: replace)")
         gl.addWidget(self.chk_append)
         row = QtWidgets.QHBoxLayout()
-        self.btn_run = QtWidgets.QPushButton("実行（現在の画像）")
-        self.btn_run_all = QtWidgets.QPushButton("実行（すべての画像）")
+        self.btn_run = QtWidgets.QPushButton("Run (current image)")
+        self.btn_run_all = QtWidgets.QPushButton("Run (all images)")
         self.btn_run.setShortcut(QtGui.QKeySequence("F5"))
         self.btn_run.clicked.connect(lambda: self.run_segmentation(False))
         self.btn_run_all.clicked.connect(lambda: self.run_segmentation(True))
         row.addWidget(self.btn_run)
         row.addWidget(self.btn_run_all)
         gl.addLayout(row)
-        self.btn_cancel = QtWidgets.QPushButton("中止")
+        self.btn_cancel = QtWidgets.QPushButton("Cancel")
         self.btn_cancel.clicked.connect(self._cancel)
         self.btn_cancel.setVisible(False)
         gl.addWidget(self.btn_cancel)
         return group
 
     def _build_window_group(self) -> QtWidgets.QGroupBox:
-        self.grp_window = QtWidgets.QGroupBox("表示条件（Window）")
+        self.grp_window = QtWidgets.QGroupBox("Display window")
         form = QtWidgets.QFormLayout(self.grp_window)
         self.sl_ww = FloatSlider()
         self.sl_wl = FloatSlider()
@@ -431,24 +431,24 @@ class MainWindow(QtWidgets.QMainWindow):
         form.addRow("Window Level (WL):", self.sl_wl)
         row = QtWidgets.QHBoxLayout()
         self.cmb_preset = QtWidgets.QComboBox()
-        self.cmb_preset.addItem("CT プリセット…")
+        self.cmb_preset.addItem("CT presets...")
         for name, level, width in CT_PRESETS:
             self.cmb_preset.addItem(f"{name} (WW {width} / WL {level})", (level, width))
         self.cmb_preset.activated.connect(self._on_preset)
-        btn_reset = QtWidgets.QPushButton("初期値に戻す")
+        btn_reset = QtWidgets.QPushButton("Reset")
         btn_reset.clicked.connect(self._reset_window)
         row.addWidget(self.cmb_preset, 1)
         row.addWidget(btn_reset)
         form.addRow(row)
-        self.chk_window_series = QtWidgets.QCheckBox("同じシリーズ / ボリュームの全スライスに適用")
+        self.chk_window_series = QtWidgets.QCheckBox("Apply to all slices of the series / volume")
         self.chk_window_series.setChecked(True)
         form.addRow(self.chk_window_series)
         return self.grp_window
 
     def _build_display_group(self) -> QtWidgets.QGroupBox:
-        group = QtWidgets.QGroupBox("マスク表示")
+        group = QtWidgets.QGroupBox("Mask display")
         form = QtWidgets.QFormLayout(group)
-        self.chk_masks = QtWidgets.QCheckBox("2D にマスクを表示")
+        self.chk_masks = QtWidgets.QCheckBox("Show masks in 2D")
         self.chk_masks.setChecked(True)
         self.chk_masks.toggled.connect(self._on_display_changed)
         self.sl_alpha = QtWidgets.QSlider(Qt.Orientation.Horizontal)
@@ -456,39 +456,39 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sl_alpha.setValue(45)
         self.sl_alpha.valueChanged.connect(self._on_display_changed)
         form.addRow(self.chk_masks)
-        form.addRow("不透明度:", self.sl_alpha)
-        self.chk_merge3d = QtWidgets.QCheckBox("3D: 全オブジェクトを 1 つにまとめて表示")
+        form.addRow("Opacity:", self.sl_alpha)
+        self.chk_merge3d = QtWidgets.QCheckBox("3D: show all objects as one")
         self.chk_merge3d.toggled.connect(self._rebuild_3d)
-        btn_camera = QtWidgets.QPushButton("3D 視点をリセット")
+        btn_camera = QtWidgets.QPushButton("Reset 3D view")
         btn_camera.clicked.connect(self.view3d.reset_camera)
         self.spin_gap = QtWidgets.QDoubleSpinBox()
         self.spin_gap.setRange(0.1, 1000.0)
         self.spin_gap.setDecimals(1)
         self.spin_gap.setValue(1.0)
-        self.spin_gap.setSuffix(" 画素")
+        self.spin_gap.setSuffix(" px")
         self.spin_gap.setKeyboardTracking(False)
         self.spin_gap.setEnabled(False)
         self.spin_gap.setToolTip(
-            "画素の大きさの情報を持たない画像（PNG / JPEG など）を積み上げるときの、隣り合う画像の間隔です。\n"
-            "DICOM シリーズと NIfTI ではファイルに記録された間隔を使います。"
+            "Distance between neighbouring images when stacking images that carry no pixel size (PNG, JPEG, ...).\n"
+            "DICOM series and NIfTI volumes use the spacing recorded in the files."
         )
         self.spin_gap.valueChanged.connect(lambda _value: self._timer3d.start())
         form.addRow(self.chk_merge3d)
-        form.addRow("3D: 画像の間隔:", self.spin_gap)
+        form.addRow("3D: image spacing:", self.spin_gap)
         form.addRow(btn_camera)
         return group
 
     def _build_result_group(self) -> QtWidgets.QGroupBox:
-        group = QtWidgets.QGroupBox("結果（現在の画像）")
+        group = QtWidgets.QGroupBox("Results (current image)")
         vl = QtWidgets.QVBoxLayout(group)
         self.results = QtWidgets.QListWidget()
         self.results.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.results.setMinimumHeight(110)
         vl.addWidget(self.results, 1)
         row = QtWidgets.QHBoxLayout()
-        btn_del = QtWidgets.QPushButton("選択を削除")
-        btn_clear = QtWidgets.QPushButton("この画像を消去")
-        btn_clear_all = QtWidgets.QPushButton("全画像を消去")
+        btn_del = QtWidgets.QPushButton("Delete selected")
+        btn_clear = QtWidgets.QPushButton("Clear this image")
+        btn_clear_all = QtWidgets.QPushButton("Clear all images")
         btn_del.clicked.connect(self._delete_selected_results)
         btn_clear.clicked.connect(lambda: self._clear_results(False))
         btn_clear_all.clicked.connect(lambda: self._clear_results(True))
@@ -498,22 +498,22 @@ class MainWindow(QtWidgets.QMainWindow):
         return group
 
     def _build_menu(self) -> None:
-        menu = self.menuBar().addMenu("ファイル(&F)")
-        menu.addAction("画像を開く…", QtGui.QKeySequence("Ctrl+O"), self.open_files_dialog)
-        menu.addAction("フォルダを開く…", QtGui.QKeySequence("Ctrl+Shift+O"), self.open_folder_dialog)
-        menu.addAction("マスク画像を保存…", QtGui.QKeySequence("Ctrl+S"), self.save_dialog)
+        menu = self.menuBar().addMenu("&File")
+        menu.addAction("Open images...", QtGui.QKeySequence("Ctrl+O"), self.open_files_dialog)
+        menu.addAction("Open folder...", QtGui.QKeySequence("Ctrl+Shift+O"), self.open_folder_dialog)
+        menu.addAction("Save mask images...", QtGui.QKeySequence("Ctrl+S"), self.save_dialog)
         menu.addSeparator()
-        menu.addAction("すべての画像を閉じる", self.close_all)
-        menu.addAction("終了", self.close)
-        menu = self.menuBar().addMenu("モデル(&M)")
-        menu.addAction("Hugging Face トークンを設定…", self._set_token)
-        menu.addAction("モデルの場所を指定…", self._set_model_id)
-        menu.addAction("モデル情報", self._model_info)
-        menu = self.menuBar().addMenu("ヘルプ(&H)")
-        menu.addAction("操作方法", lambda: QtWidgets.QMessageBox.information(self, "操作方法", HELP_TEXT))
+        menu.addAction("Close all images", self.close_all)
+        menu.addAction("Exit", self.close)
+        menu = self.menuBar().addMenu("&Model")
+        menu.addAction("Set Hugging Face token...", self._set_token)
+        menu.addAction("Set model location...", self._set_model_id)
+        menu.addAction("Model information", self._model_info)
+        menu = self.menuBar().addMenu("&Help")
+        menu.addAction("How to use", lambda: QtWidgets.QMessageBox.information(self, "How to use", HELP_TEXT))
         menu.addAction(
-            "バージョン情報",
-            lambda: QtWidgets.QMessageBox.about(self, APP_NAME, f"{APP_NAME} {__version__}\nSAM3 (facebook/sam3) による対話的セグメンテーション"),
+            "About",
+            lambda: QtWidgets.QMessageBox.about(self, APP_NAME, f"{APP_NAME} {__version__}\nInteractive segmentation with SAM3 (facebook/sam3)"),
         )
 
     # ------------------------------------------------------------------ helpers
@@ -566,7 +566,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _show_current(self) -> None:
         item = self.current
         self.canvas.set_item(item)
-        self.lbl_pos.setText(f"{self.index + 1} / {len(self.items)}" if item else "画像がありません")
+        self.lbl_pos.setText(f"{self.index + 1} / {len(self.items)}" if item else "No images")
         self._sync_window_controls()
         self._refresh_results()
         self._update_buttons()
@@ -590,7 +590,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_run.setEnabled(idle and item is not None)
         self.btn_run_all.setEnabled(idle and n > 0)
         self.btn_save.setEnabled(idle and any(it.masks for it in self.items))
-        self.lbl_boxes.setText(f"この画像の box: {len(item.boxes)} 個" if item else "")
+        self.lbl_boxes.setText(f"Boxes on this image: {len(item.boxes)}" if item else "")
 
     # -------------------------------------------------------------------- modes
     def _set_mode(self, mode: str) -> None:
@@ -628,19 +628,19 @@ class MainWindow(QtWidgets.QMainWindow):
         if dst is None or not (0 <= j < len(self.items)):
             return 0
         src = self.items[j]
-        which = "前の画像" if offset < 0 else "次の画像"
+        which = "previous image" if offset < 0 else "next image"
         if not src.boxes:
-            self._status(f"{which}（{src.name}）には bounding box がありません")
+            self._status(f"The {which} ({src.name}) has no bounding boxes")
             return 0
         if replace is None:
             replace = True
             if dst.boxes:
                 box = QtWidgets.QMessageBox(self)
-                box.setWindowTitle("bounding box のコピー")
-                box.setText(f"現在の画像には既に {len(dst.boxes)} 個の box があります。\n{which}の box {len(src.boxes)} 個をどのようにコピーしますか？")
-                b_replace = box.addButton("置き換える", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-                b_add = box.addButton("追加する", QtWidgets.QMessageBox.ButtonRole.ActionRole)
-                box.addButton("キャンセル", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+                box.setWindowTitle("Copy bounding boxes")
+                box.setText(f"The current image already has {len(dst.boxes)} box(es).\nHow should the {len(src.boxes)} box(es) of the {which} be copied?")
+                b_replace = box.addButton("Replace", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+                b_add = box.addButton("Add", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+                box.addButton("Cancel", QtWidgets.QMessageBox.ButtonRole.RejectRole)
                 box.exec()
                 if box.clickedButton() not in (b_replace, b_add):
                     return 0
@@ -652,9 +652,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.canvas.viewport().update()
         self._update_buttons()
         if n < len(src.boxes):
-            self._status(f"{which}から {n} / {len(src.boxes)} 個の box をコピーしました（画像の外にある box は除外）")
+            self._status(f"Copied {n} of {len(src.boxes)} box(es) from the {which} (boxes outside this image were skipped)")
         else:
-            self._status(f"{which}（{src.name}）から {n} 個の box をコピーしました")
+            self._status(f"Copied {n} box(es) from the {which} ({src.name})")
         return n
 
     # ------------------------------------------------------------------- window
@@ -761,7 +761,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if everything:
             answer = QtWidgets.QMessageBox.question(
-                self, "結果の消去", f"{len(targets)} 枚の画像のセグメンテーション結果をすべて消去しますか？"
+                self, "Clear results", f"Clear the segmentation results of {len(targets)} image(s)?"
             )
             if answer != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
@@ -785,18 +785,18 @@ class MainWindow(QtWidgets.QMainWindow):
         if mode == MODE_BOX:
             targets = [t for t in targets if t.boxes]
             if not targets:
-                QtWidgets.QMessageBox.information(self, "Bounding box", "bounding box が入力されていません。画像上をドラッグして入力してください。")
+                QtWidgets.QMessageBox.information(self, "Bounding box", "No bounding box has been drawn. Drag on the image to draw one.")
                 return
         elif mode == MODE_POINT:
             targets = [t for t in targets if t.points]
             if not targets:
-                QtWidgets.QMessageBox.information(self, "Point", "点が入力されていません。画像上をクリックして入力してください。")
+                QtWidgets.QMessageBox.information(self, "Point", "No points have been placed. Click on the image to place one.")
                 return
         elif mode == MODE_TEXT and not text:
-            QtWidgets.QMessageBox.information(self, "Text", "テキストを入力してください（英語の短い名詞句）。")
+            QtWidgets.QMessageBox.information(self, "Text", "Enter a text prompt (a short English noun phrase).")
             return
         if all_images and mode in (MODE_BOX, MODE_POINT) and len(targets) < len(self.items):
-            self._status(f"プロンプトのある {len(targets)} / {len(self.items)} 枚を処理します")
+            self._status(f"Processing the {len(targets)} of {len(self.items)} images that have prompts")
 
         # snapshot everything the worker needs: the user may keep editing while it runs
         jobs = [
@@ -818,7 +818,7 @@ class MainWindow(QtWidgets.QMainWindow):
             for k, (item, center, width, boxes, points) in enumerate(jobs):
                 if worker.cancelled:
                     break
-                worker.progress.emit(f"セグメンテーション中（{MODE_LABELS[mode]}）… {k + 1} / {len(jobs)}: {item.name}")
+                worker.progress.emit(f"Segmenting ({MODE_LABELS[mode]})... {k + 1} / {len(jobs)}: {item.name}")
                 rgb = item.display_rgb(center, width)
                 key = (item.uid, center, width) if item.has_window else (item.uid,)
                 if mode == MODE_AUTO:
@@ -853,7 +853,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.worker is not None:
             self.worker.cancelled = True
             self.btn_cancel.setEnabled(False)
-            self.statusBar().showMessage("中止しています…（処理中の画像が終わると停止します）")
+            self.statusBar().showMessage("Cancelling... (stops after the image being processed)")
 
     def _on_item_done(self, item: ImageItem, results) -> None:
         if not any(item is it for it in self.items):  # the image was closed meanwhile
@@ -863,14 +863,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_run_done(self, result) -> None:
         done, total, cancelled = result
-        head = "中止しました" if cancelled else "完了"
-        self._status(f"{head}: {done} / {total} 枚を処理、{self._found} 個のマスクを取得（{self.engine.device_label()}）", 15000)
+        head = "Cancelled" if cancelled else "Done"
+        self._status(f"{head}: {done} / {total} image(s) processed, {self._found} mask(s) found ({self.engine.device_label()})", 15000)
         if not cancelled and self._found == 0:
-            QtWidgets.QMessageBox.information(self, "セグメンテーション", "マスクは得られませんでした。プロンプトやしきい値を変更してお試しください。")
+            QtWidgets.QMessageBox.information(self, "Segmentation", "No masks were found. Try other prompts or thresholds.")
 
     def _on_run_failed(self, message: str) -> None:
-        self.statusBar().showMessage("セグメンテーションに失敗しました", 10000)
-        QtWidgets.QMessageBox.critical(self, "セグメンテーションに失敗しました", message)
+        self.statusBar().showMessage("Segmentation failed", 10000)
+        QtWidgets.QMessageBox.critical(self, "Segmentation failed", message)
 
     def _on_worker_finished(self) -> None:
         worker, self.worker = self.worker, None
@@ -881,14 +881,14 @@ class MainWindow(QtWidgets.QMainWindow):
     # ---------------------------------------------------------------- open/save
     def open_files_dialog(self) -> None:
         start = str(self.settings.value("last_dir", ""))
-        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "画像を開く（複数選択可）", start, FILE_FILTER)
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Open images (multiple files can be selected)", start, FILE_FILTER)
         if paths:
             self.settings.setValue("last_dir", os.path.dirname(paths[0]))
             self.open_paths(paths)
 
     def open_folder_dialog(self) -> None:
         start = str(self.settings.value("last_dir", ""))
-        path = QtWidgets.QFileDialog.getExistingDirectory(self, "フォルダを開く（DICOM シリーズ、連番画像など）", start)
+        path = QtWidgets.QFileDialog.getExistingDirectory(self, "Open folder (DICOM series, image sequence, ...)", start)
         if path:
             self.settings.setValue("last_dir", path)
             self.open_paths([path])
@@ -898,9 +898,9 @@ class MainWindow(QtWidgets.QMainWindow):
         loaded = {os.path.normcase(os.path.abspath(it.path)) for it in self.items}
         files = [p for p in expand_paths(paths) if os.path.normcase(p) not in loaded]
         if not files:
-            self._status("新しく読み込む画像はありません")
+            self._status("No new images to load")
             return 0
-        dialog = QtWidgets.QProgressDialog("画像を読み込み中…", "中止", 0, len(files), self)
+        dialog = QtWidgets.QProgressDialog("Loading images...", "Cancel", 0, len(files), self)
         dialog.setWindowModality(Qt.WindowModality.WindowModal)
         dialog.setMinimumDuration(500)
 
@@ -920,19 +920,19 @@ class MainWindow(QtWidgets.QMainWindow):
             self._show_current()
         if errors:
             lines = [f"{os.path.basename(p)}: {msg}" for p, msg in errors[:10]]
-            more = f"\n… ほか {len(errors) - 10} 件" if len(errors) > 10 else ""
+            more = f"\n... and {len(errors) - 10} more" if len(errors) > 10 else ""
             QtWidgets.QMessageBox.warning(
-                self, "読み込めなかったファイル",
-                f"{len(errors)} 個のファイルを読み込めませんでした。\n\n" + "\n".join(lines) + more,
+                self, "Files that could not be loaded",
+                f"{len(errors)} file(s) could not be loaded.\n\n" + "\n".join(lines) + more,
             )
-        self._status(f"{len(new_items)} 枚の画像を読み込みました" + (f"（失敗 {len(errors)} 件）" if errors else ""))
+        self._status(f"Loaded {len(new_items)} image(s)" + (f" ({len(errors)} failed)" if errors else ""))
         return len(new_items)
 
     def close_all(self) -> None:
         if self.busy:
             return
         if any(it.masks for it in self.items):
-            answer = QtWidgets.QMessageBox.question(self, "すべての画像を閉じる", "保存していないセグメンテーション結果は失われます。閉じますか？")
+            answer = QtWidgets.QMessageBox.question(self, "Close all images", "Segmentation results that have not been saved will be lost. Close all images?")
             if answer != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
         self.items = []
@@ -944,7 +944,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.busy:
             return
         if not any(it.masks for it in self.items):
-            QtWidgets.QMessageBox.information(self, "保存", "保存するセグメンテーション結果がありません。")
+            QtWidgets.QMessageBox.information(self, "Save", "There are no segmentation results to save.")
             return
         current = self.current
         default_dir = str(self.settings.value("out_dir", "")) or os.path.join(os.path.dirname(self.items[0].path), "masks")
@@ -953,10 +953,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         out_dir, options, only_current = dialog.values()
         if not out_dir:
-            QtWidgets.QMessageBox.warning(self, "保存", "保存先フォルダを指定してください。")
+            QtWidgets.QMessageBox.warning(self, "Save", "Specify the output folder.")
             return
         if not (options.binary or options.label or options.per_object or options.overlay):
-            QtWidgets.QMessageBox.warning(self, "保存", "保存する画像の種類を 1 つ以上選択してください。")
+            QtWidgets.QMessageBox.warning(self, "Save", "Select at least one kind of file to save.")
             return
         self.save_masks(out_dir, options, [current] if only_current else None)
 
@@ -966,8 +966,8 @@ class MainWindow(QtWidgets.QMainWindow):
         existing = [name for _, _, name, _ in plan if os.path.exists(os.path.join(out_dir, name))]
         if existing and confirm:
             answer = QtWidgets.QMessageBox.question(
-                self, "上書きの確認",
-                f"保存先に同じ名前のファイルが {len(existing)} 個あります（例: {existing[0]}）。\n上書きしますか？",
+                self, "Confirm overwrite",
+                f"{len(existing)} file(s) with the same name already exist in the output folder (e.g. {existing[0]}).\nOverwrite them?",
             )
             if answer != QtWidgets.QMessageBox.StandardButton.Yes:
                 return []
@@ -976,22 +976,22 @@ class MainWindow(QtWidgets.QMainWindow):
             written, skipped = save_items(self.items, out_dir, options, only=only)
         except OSError as exc:
             QtWidgets.QApplication.restoreOverrideCursor()
-            QtWidgets.QMessageBox.critical(self, "保存に失敗しました", f"{out_dir}\n\n{type(exc).__name__}: {exc}")
+            QtWidgets.QMessageBox.critical(self, "Saving failed", f"{out_dir}\n\n{type(exc).__name__}: {exc}")
             return []
         QtWidgets.QApplication.restoreOverrideCursor()
         self.settings.setValue("out_dir", out_dir)
-        note = f"（マスクのない {skipped} 枚は対象外）" if skipped else ""
-        self._status(f"{len(written)} 個のファイルを保存しました: {out_dir} {note}", 15000)
+        note = f" ({skipped} image(s) without masks were skipped)" if skipped else ""
+        self._status(f"Saved {len(written)} file(s) to {out_dir}{note}", 15000)
         if confirm:
-            QtWidgets.QMessageBox.information(self, "保存しました", f"{len(written)} 個のファイルを保存しました。{note}\n\n{out_dir}")
+            QtWidgets.QMessageBox.information(self, "Saved", f"Saved {len(written)} file(s).{note}\n\n{out_dir}")
         return written
 
     # -------------------------------------------------------------------- model
     def _set_token(self) -> None:
         token, ok = QtWidgets.QInputDialog.getText(
-            self, "Hugging Face トークン",
-            "facebook/sam3 の利用が承認されたアカウントのアクセストークン（Read）を入力してください。\n"
-            "トークンはこの PC の Hugging Face 設定フォルダに保存されます。",
+            self, "Hugging Face token",
+            "Enter an access token (Read) of an account that has been granted access to facebook/sam3.\n"
+            "The token is saved in the Hugging Face settings folder of this PC.",
             QtWidgets.QLineEdit.EchoMode.Password,
         )
         if not ok or not token.strip():
@@ -1001,16 +1001,16 @@ class MainWindow(QtWidgets.QMainWindow):
 
             login(token=token.strip())
         except Exception as exc:
-            QtWidgets.QMessageBox.critical(self, "トークンの設定に失敗しました", f"{type(exc).__name__}: {exc}")
+            QtWidgets.QMessageBox.critical(self, "The token could not be saved", f"{type(exc).__name__}: {exc}")
             return
-        self._status("Hugging Face トークンを保存しました")
+        self._status("Hugging Face token saved")
 
     def _set_model_id(self) -> None:
         if self.busy:
             return
         text, ok = QtWidgets.QInputDialog.getText(
-            self, "モデルの場所",
-            "Hugging Face のモデル ID、またはダウンロード済みモデルのフォルダを指定してください。",
+            self, "Model location",
+            "Enter a Hugging Face model ID, or the folder of a downloaded model.",
             text=self.engine.model_id,
         )
         text = text.strip()
@@ -1018,14 +1018,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self.engine.unload()
             self.engine.model_id = text
             self.settings.setValue("model_id", text)
-            self._status(f"モデルを変更しました: {text}（次回の実行時に読み込みます）")
+            self._status(f"Model changed to {text} (it is loaded when the next segmentation is run)")
 
     def _model_info(self) -> None:
-        loaded = [n for n, m in (("point / box / 全自動用", self.engine.tracker), ("text 用", self.engine.concept)) if m is not None]
+        loaded = [n for n, m in (("point / box / automatic", self.engine.tracker), ("text", self.engine.concept)) if m is not None]
         QtWidgets.QMessageBox.information(
-            self, "モデル情報",
-            f"モデル: {self.engine.model_id}\n計算デバイス: {self.engine.device_label()}\n"
-            f"読み込み済み: {'、'.join(loaded) if loaded else 'なし（初回の実行時に読み込みます）'}",
+            self, "Model information",
+            f"Model: {self.engine.model_id}\nDevice: {self.engine.device_label()}\n"
+            f"Loaded: {', '.join(loaded) if loaded else 'none (loaded when the first segmentation is run)'}",
         )
 
     # ------------------------------------------------------------------- events
@@ -1041,7 +1041,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def closeEvent(self, event: QtGui.QCloseEvent):
         if self.worker is not None:
             self.worker.cancelled = True
-            self.statusBar().showMessage("処理の終了を待っています…")
+            self.statusBar().showMessage("Waiting for the running segmentation to finish...")
             self.worker.wait()
         super().closeEvent(event)
 
