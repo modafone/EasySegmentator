@@ -1,6 +1,8 @@
 """GUI independent operations: storing results, copying box prompts, finding series."""
 from __future__ import annotations
 
+from collections import Counter
+
 from .imaging import ImageItem, MaskResult
 
 MIN_BOX = 2.0  # smallest usable box edge length [pixel]
@@ -36,8 +38,27 @@ def copy_boxes(src: ImageItem, dst: ImageItem, replace: bool = True) -> int:
 
 
 def series_of(items: list[ImageItem], item: ImageItem | None) -> list[ImageItem]:
-    """Slices of the DICOM series ``item`` belongs to, in list (= slice) order."""
+    """Slices of the DICOM series / NIfTI volume ``item`` belongs to, in list (= slice) order."""
     if item is None or item.series_key is None:
         return []
     key = item.series_key
     return [it for it in items if it.series_key == key]
+
+
+def stack_of(items: list[ImageItem], item: ImageItem | None) -> list[ImageItem]:
+    """Images whose masks are stacked in the 3D view together with ``item``, in list order.
+
+    The slices of a DICOM series / NIfTI volume form one stack. All other images of the same
+    size as ``item`` (photos, single DICOM files, ...) form one stack in the order of the list.
+    """
+    if item is None:
+        return []
+    series = series_of(items, item)
+    if len(series) >= 2:
+        return series
+    members = Counter(it.series_key for it in items if it.series_key is not None)
+    size = (item.height, item.width)
+    return [
+        it for it in items
+        if (it.height, it.width) == size and (it.series_key is None or members[it.series_key] < 2)
+    ]

@@ -11,6 +11,7 @@ from PIL import Image, ImageOps
 
 COLOR_EXTS = {".png", ".jpg", ".jpeg", ".jpe", ".bmp", ".tif", ".tiff", ".webp", ".gif"}
 DICOM_EXTS = {".dcm", ".dicom", ".dic", ".ima"}
+NIFTI_EXTS = {".nii", ".nii.gz"}
 _uid_counter = itertools.count(1)
 _SKIP_NAMES = {"dicomdir", "thumbs.db", "desktop.ini", ".ds_store"}
 
@@ -20,6 +21,12 @@ PALETTE = [
     (0, 128, 128), (220, 190, 255), (170, 110, 40), (255, 250, 200), (128, 0, 0),
     (170, 255, 195), (128, 128, 0), (255, 215, 180), (0, 0, 128), (128, 128, 128),
 ]
+
+
+def file_ext(path: str) -> str:
+    """Lower-case extension, treating ".nii.gz" as one extension."""
+    lower = os.path.basename(path).lower()
+    return ".nii.gz" if lower.endswith(".nii.gz") else os.path.splitext(lower)[1]
 
 
 def color_for(index: int) -> tuple[int, int, int]:
@@ -118,6 +125,7 @@ class Geometry:
     spacing_between: float | None = None
     instance_number: int | None = None
     frame_index: int = 0
+    unit: str = "mm"  # unit of the spacings ("" = not stated in the file)
 
 
 @dataclass(eq=False)
@@ -153,11 +161,10 @@ class ImageItem:
 
     @property
     def series_key(self):
-        """Key shared by the slices of one DICOM series (None for ordinary images)."""
-        if not self.is_dicom or self.kind != "scalar":
+        """Key shared by the slices of one DICOM series / NIfTI volume (None for ordinary images)."""
+        if self.geometry is None:
             return None
-        uid = self.geometry.series_uid if self.geometry and self.geometry.series_uid else os.path.dirname(self.path)
-        return (uid, self.height, self.width)
+        return (self.geometry.series_uid or os.path.dirname(self.path), self.height, self.width)
 
     def display_rgb(self, center: float | None = None, width: float | None = None) -> np.ndarray:
         """uint8 RGB image as displayed (and as given to SAM3)."""
@@ -196,13 +203,30 @@ def _scalar_item(path: str, name: str, data: np.ndarray, **kw) -> ImageItem:
     if data.dtype not in (np.int16, np.uint16, np.float32):
         data = data.astype(np.float32)
     window = kw.pop("window", None)
+    value_range = kw.pop("value_range", None)
     if window is None or not window[1] or window[1] <= 0:
         window = auto_window(data)
-    vmin, vmax = (float(data.min()), float(data.max())) if data.size else (0.0, 1.0)
+    if value_range is not None:
+        vmin, vmax = float(value_range[0]), float(value_range[1])
+    else:
+        vmin, vmax = (float(data.min()), float(data.max())) if data.size else (0.0, 1.0)
     return ImageItem(
         path=path, name=name, data=data, kind="scalar", window_center=float(window[0]), window_width=float(window[1]),
         default_window=(float(window[0]), float(window[1])), value_range=(vmin, vmax), **kw,
     )
+
+
+def _rescale(frame: np.ndarray, slope: float, intercept: float) -> np.ndarray:
+    """Stored values -> real values (e.g. HU). Integer data stays exact and compact (int16 / uint16) where it fits."""
+    slope, intercept = float(slope), float(intercept)
+    if frame.dtype.kind in "iu" and slope.is_integer() and intercept.is_integer():
+        if slope == 1.0 and intercept == 0.0 and frame.dtype.itemsize <= 2:
+            return frame.astype(np.uint16 if (frame.dtype.kind == "u" and frame.dtype.itemsize == 2) else np.int16)
+        data = frame.astype(np.int64) * int(slope) + int(intercept)
+        if data.size and data.min() >= -32768 and data.max() <= 32767:
+            return data.astype(np.int16)
+        return data.astype(np.float32)
+    return frame.astype(np.float32) * np.float32(slope) + np.float32(intercept)
 
 
 def load_color(path: str) -> ImageItem:
@@ -310,12 +334,7 @@ def load_dicom(path: str) -> list[ImageItem]:
 
         slope = _first_float(_tag(ds, i, "RescaleSlope", "PixelValueTransformationSequence"), 1.0)
         intercept = _first_float(_tag(ds, i, "RescaleIntercept", "PixelValueTransformationSequence"), 0.0)
-        if frame.dtype.kind in "iu" and float(slope).is_integer() and float(intercept).is_integer():
-            data = frame.astype(np.int32) * int(slope) + int(intercept)  # stays exact; int16 halves the memory
-            if data.size and data.min() >= -32768 and data.max() <= 32767:
-                data = data.astype(np.int16)
-        else:
-            data = frame.astype(np.float32) * np.float32(slope) + np.float32(intercept)
+        data = _rescale(frame, slope, intercept)
 
         center = _first_float(_tag(ds, i, "WindowCenter", "FrameVOILUTSequence"))
         width = _first_float(_tag(ds, i, "WindowWidth", "FrameVOILUTSequence"))
@@ -362,13 +381,166 @@ def load_dicom(path: str) -> list[ImageItem]:
     return items
 
 
+# ----------------------------------------------------------------------------- NIfTI
+def _nifti_layout(affine):
+    """How display slices are cut from a stored NIfTI volume.
+
+    Slices are cut along the third stored axis and shown in radiological convention, like
+    DICOM viewers: axial = patient right on screen left / anterior on top, coronal = right on
+    screen left / superior on top, sagittal = anterior on screen left / superior on top.
+    Slices are ordered inferior -> superior, anterior -> posterior or left -> right, which
+    keeps the 3D view unmirrored.
+
+    Returns ``(h, v, flip_h, flip_v, reverse)``: stored axis ``h`` runs along the image columns
+    and ``v`` along the rows; ``flip_*`` reverse that axis; ``reverse`` reverses the slice order.
+    """
+    import nibabel as nib
+
+    ornt = None
+    if affine is not None:
+        try:
+            ornt = np.asarray(nib.orientations.io_orientation(affine), dtype=float)
+        except Exception:
+            ornt = None
+    if ornt is None or ornt.shape != (3, 2) or np.isnan(ornt).any() or sorted(ornt[:, 0]) != [0, 1, 2]:
+        ornt = np.array([[0, 1], [1, 1], [2, 1]], dtype=float)  # unusable affine: assume RAS+
+    world = [int(v) for v in ornt[:, 0]]  # 0 = left-right, 1 = posterior-anterior, 2 = inferior-superior
+    sign = [int(v) for v in ornt[:, 1]]  # +1: the stored index grows towards right / anterior / superior
+    h = 0 if world[0] < world[1] else 1
+    v = 1 - h
+    # columns and rows both run towards the *decreasing* world coordinate (left, posterior, inferior)
+    wanted = -1 if world[2] == 1 else 1
+    return h, v, sign[h] > 0, sign[v] > 0, sign[2] != wanted
+
+
+def _nifti_spacing(img, affine) -> tuple[float, float, float]:
+    """Voxel size along the three stored axes."""
+    import nibabel as nib
+
+    sizes = [float("nan")] * 3
+    if affine is not None:
+        try:
+            sizes = [float(s) for s in nib.affines.voxel_sizes(affine)[:3]]
+        except Exception:
+            pass
+    try:
+        zooms = [float(z) for z in img.header.get_zooms()[:3]]
+    except Exception:
+        zooms = []
+    out = []
+    for axis in range(3):
+        size = sizes[axis]
+        if not np.isfinite(size) or size <= 0:
+            size = zooms[axis] if axis < len(zooms) else 1.0
+        out.append(size if np.isfinite(size) and size > 0 else 1.0)
+    return out[0], out[1], out[2]
+
+
+def load_nifti(path: str) -> list[ImageItem]:
+    """Load a NIfTI file (.nii / .nii.gz): one image per slice (per volume and slice for 4D files)."""
+    try:
+        import nibabel as nib
+    except ImportError as exc:
+        raise RuntimeError("NIfTI の読み込みには nibabel が必要です（setup.bat を再実行してください）") from exc
+
+    try:
+        img = nib.load(path, mmap=False)
+    except TypeError:
+        img = nib.load(path)
+    proxy = img.dataobj
+    if hasattr(proxy, "get_unscaled"):
+        raw, slope, inter = np.asanyarray(proxy.get_unscaled()), proxy.slope, proxy.inter
+    else:
+        raw, slope, inter = np.asanyarray(proxy), 1.0, 0.0
+    slope = float(slope) if slope is not None and np.isfinite(slope) and slope != 0 else 1.0
+    inter = float(inter) if inter is not None and np.isfinite(inter) else 0.0
+
+    if raw.ndim > 3:  # drop singleton dimensions after the third (e.g. x, y, z, 1, n)
+        raw = raw.reshape(raw.shape[:3] + tuple(n for n in raw.shape[3:] if n != 1))
+    if raw.ndim < 2 or raw.ndim > 4:
+        raise ValueError(f"{raw.ndim} 次元の NIfTI には対応していません（2〜4 次元のみ）")
+    if raw.ndim == 2:
+        raw = raw[:, :, None]
+    volumes = [raw] if raw.ndim == 3 else [raw[..., t] for t in range(raw.shape[3])]
+    if raw.size == 0:
+        raise ValueError("画素データが空です")
+
+    affine = getattr(img, "affine", None)
+    h, v, flip_h, flip_v, reverse = _nifti_layout(affine)
+    sizes = _nifti_spacing(img, affine)
+    try:
+        unit = {"mm": "mm", "meter": "m", "micron": "µm"}.get(img.header.get_xyzt_units()[0], "")
+    except Exception:
+        unit = ""
+    window = None
+    try:
+        cal_min, cal_max = float(img.header["cal_min"]), float(img.header["cal_max"])
+        if np.isfinite(cal_min) and np.isfinite(cal_max) and cal_max > cal_min:
+            window = ((cal_min + cal_max) / 2.0, cal_max - cal_min)
+    except Exception:
+        pass
+
+    base = os.path.basename(path)
+    n_slices = raw.shape[2]
+    digits = max(3, len(str(n_slices - 1)))
+    is_rgb = raw.dtype.names is not None
+    items: list[ImageItem] = []
+    for t, vol in enumerate(volumes):
+        volume_window, value_range = window, None
+        if not is_rgb:
+            if vol.dtype.kind == "f" and not np.isfinite(vol).all():  # NaN / inf would break the display mapping
+                finite = vol[np.isfinite(vol)]
+                lo, hi = (float(finite.min()), float(finite.max())) if finite.size else (0.0, 0.0)
+                vol = np.nan_to_num(vol, nan=lo, posinf=hi, neginf=lo)
+            lo, hi = float(vol.min()) * slope + inter, float(vol.max()) * slope + inter
+            value_range = (min(lo, hi), max(lo, hi))
+            if volume_window is None:  # one window for the whole volume, from a sub-sample
+                step = max(1, int(round((vol.size / 2e6) ** (1.0 / 3.0))))
+                volume_window = auto_window(_rescale(vol[::step, ::step, ::step], slope, inter))
+        view = vol
+        if flip_h:
+            view = np.flip(view, axis=h)
+        if flip_v:
+            view = np.flip(view, axis=v)
+        if reverse:
+            view = np.flip(view, axis=2)
+        stack = np.transpose(view, (2, v, h))  # (slice, row, column)
+        for n in range(n_slices):
+            stored = n_slices - 1 - n if reverse else n  # index along the third axis of the file (0-based)
+            tags = []
+            if len(volumes) > 1:
+                tags.append(f"vol {t:0{max(1, len(str(len(volumes) - 1)))}d}")
+            if n_slices > 1:
+                tags.append(f"slice {stored:0{digits}d}")
+            name = f"{base} [{' '.join(tags)}]" if tags else base
+            geometry = Geometry(
+                series_uid=f"nifti:{os.path.abspath(path)}:{t}", pixel_spacing=(sizes[v], sizes[h]),
+                position=n * sizes[2], spacing_between=sizes[2], frame_index=n, unit=unit,
+            )
+            if is_rgb:
+                rgb = np.stack([stack[n][c] for c in raw.dtype.names[:3]], axis=-1)
+                if rgb.dtype != np.uint8:
+                    rgb = np.clip(rgb, 0, 255).astype(np.uint8)
+                items.append(ImageItem(path=path, name=name, data=np.ascontiguousarray(rgb), kind="color", geometry=geometry))
+            else:
+                items.append(
+                    _scalar_item(
+                        path, name, _rescale(stack[n], slope, inter), window=volume_window, value_range=value_range,
+                        geometry=geometry,
+                    )
+                )
+    return items
+
+
 # --------------------------------------------------------------------------- loading
 def natural_key(text: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", text)]
 
 
 def load_file(path: str) -> list[ImageItem]:
-    ext = os.path.splitext(path)[1].lower()
+    ext = file_ext(path)
+    if ext in NIFTI_EXTS:
+        return load_nifti(path)
     if ext in DICOM_EXTS or is_dicom_file(path):
         return load_dicom(path)
     if ext in COLOR_EXTS:
@@ -389,10 +561,10 @@ def expand_paths(paths) -> list[str]:
                 dirs.sort(key=natural_key)
                 for fn in sorted(files, key=natural_key):
                     full = os.path.join(root, fn)
-                    ext = os.path.splitext(fn)[1].lower()
+                    ext = file_ext(fn)
                     if fn.lower() in _SKIP_NAMES:
                         continue
-                    if ext in COLOR_EXTS or ext in DICOM_EXTS or is_dicom_file(full):
+                    if ext in COLOR_EXTS or ext in DICOM_EXTS or ext in NIFTI_EXTS or is_dicom_file(full):
                         out.append(full)
         elif os.path.isfile(p):
             out.append(p)

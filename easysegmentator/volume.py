@@ -1,4 +1,4 @@
-"""3D reconstruction: stack the per-slice masks of a DICOM series and extract surfaces."""
+"""3D reconstruction: stack the masks of a series of images and extract surfaces."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -19,7 +19,7 @@ class Mesh:
 
 
 def slice_spacing(series: list[ImageItem]) -> float:
-    """Distance between neighbouring slices [mm]."""
+    """Distance between neighbouring slices of a DICOM series / NIfTI volume."""
     positions = [s.geometry.position for s in series]
     if len(series) > 1 and all(p is not None for p in positions):
         d = np.abs(np.diff(np.asarray(positions, dtype=np.float64)))
@@ -33,29 +33,49 @@ def slice_spacing(series: list[ImageItem]) -> float:
     return 1.0
 
 
-def build_label_volume(series: list[ImageItem], max_inplane: int = 256):
-    """Stack the label images of the slices.
+def has_physical_spacing(stack: list[ImageItem]) -> bool:
+    """True if ``stack`` is one DICOM series / NIfTI volume, i.e. the files state the voxel size."""
+    if not stack or stack[0].series_key is None:
+        return False
+    key = stack[0].series_key
+    return all(s.series_key == key for s in stack)
 
-    Returns ``(volume (Z, Y, X) uint16, spacing (dz, dy, dx) in mm)``. Slices are sub-sampled
-    in-plane so that the surface extraction stays interactive.
+
+def stack_spacing(stack: list[ImageItem], image_gap: float = 1.0) -> tuple[tuple[float, float, float], str]:
+    """``((dz, dy, dx), unit)`` of a stack.
+
+    A DICOM series / NIfTI volume uses the voxel size from the files. Other images carry no
+    size information: one pixel is 1 x 1 and neighbouring images are ``image_gap`` pixels apart.
     """
-    h, w = series[0].height, series[0].width
+    if has_physical_spacing(stack):
+        dy, dx = stack[0].geometry.pixel_spacing
+        return (slice_spacing(stack), dy, dx), stack[0].geometry.unit
+    return (float(image_gap), 1.0, 1.0), "px"
+
+
+def build_label_volume(stack: list[ImageItem], image_gap: float = 1.0, max_inplane: int = 256):
+    """Stack the label images of ``stack`` (all of the same size).
+
+    Returns ``(volume (Z, Y, X) uint16, spacing (dz, dy, dx))``; see ``stack_spacing`` for the
+    unit. Images are sub-sampled in-plane so that the surface extraction stays interactive.
+    """
+    h, w = stack[0].height, stack[0].width
     step = max(1, int(np.ceil(max(h, w) / max_inplane)))
-    volume = np.zeros((len(series), len(range(0, h, step)), len(range(0, w, step))), dtype=np.uint16)
-    for k, item in enumerate(series):
+    volume = np.zeros((len(stack), len(range(0, h, step)), len(range(0, w, step))), dtype=np.uint16)
+    for k, item in enumerate(stack):
         if item.masks:
             volume[k] = label_image(item)[::step, ::step]
-    dy, dx = series[0].geometry.pixel_spacing
-    return volume, (slice_spacing(series), dy * step, dx * step)
+    (dz, dy, dx), _unit = stack_spacing(stack, image_gap)
+    return volume, (dz, dy * step, dx * step)
 
 
 def volume_size(volume: np.ndarray, spacing) -> tuple[float, float, float]:
-    """Physical size (x, y, z) in mm."""
+    """Size (x, y, z) in the unit of ``spacing``."""
     return (volume.shape[2] * spacing[2], volume.shape[1] * spacing[1], volume.shape[0] * spacing[0])
 
 
 def build_meshes(volume: np.ndarray, spacing, max_objects: int = 256) -> list[Mesh]:
-    """One closed surface per object number. Axes are (x, y, z) = (column, row, slice) in mm."""
+    """One closed surface per object number. Axes are (x, y, z) = (column, row, slice) in the unit of ``spacing``."""
     from scipy import ndimage
     from skimage.measure import marching_cubes
 

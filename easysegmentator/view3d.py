@@ -1,4 +1,4 @@
-"""3D view: surfaces of the stacked per-slice masks of a DICOM series."""
+"""3D view: surfaces of the stacked masks of a series of images."""
 from __future__ import annotations
 
 import numpy as np
@@ -6,9 +6,9 @@ from PySide6 import QtWidgets
 from PySide6.QtCore import Qt
 
 from .imaging import ImageItem
-from .volume import build_label_volume, build_meshes, volume_size
+from .volume import build_label_volume, build_meshes, stack_spacing, volume_size
 
-NO_SERIES_TEXT = "3D表示は DICOM シリーズ（2 スライス以上）を読み込むと利用できます"
+NO_STACK_TEXT = "3D表示は、同じ大きさの画像を 2 枚以上読み込むと利用できます"
 
 
 class View3D(QtWidgets.QWidget):
@@ -17,7 +17,7 @@ class View3D(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
-        self.info = QtWidgets.QLabel(NO_SERIES_TEXT)
+        self.info = QtWidgets.QLabel(NO_STACK_TEXT)
         self.info.setWordWrap(True)
         self.info.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.view = None
@@ -35,7 +35,7 @@ class View3D(QtWidgets.QWidget):
         self._mesh_items: list = []
         self._frame_item = None
         self._slice_item = None
-        self._series_ids: tuple = ()
+        self._stack_key: tuple = ()
         self._size = (1.0, 1.0, 1.0)
         self._dz = 1.0
         self.mesh_count = 0
@@ -61,29 +61,33 @@ class View3D(QtWidgets.QWidget):
         return self._gl.GLLinePlotItem(pos=points.astype(np.float32), color=color, width=width, mode=mode, antialias=True)
 
     # --------------------------------------------------------------------- data
-    def set_series(self, series: list[ImageItem], current: ImageItem | None, merge: bool = False) -> None:
-        """Rebuild the surfaces from the masks of ``series`` (slices in stacking order).
+    def set_stack(
+        self, stack: list[ImageItem], current: ImageItem | None, merge: bool = False, image_gap: float = 1.0
+    ) -> None:
+        """Rebuild the surfaces from the masks of ``stack`` (images of one size, in stacking order).
 
-        ``merge`` shows all objects as one surface (useful when object numbers differ between slices).
+        ``merge`` shows all objects as one surface (useful when object numbers differ between images).
+        ``image_gap`` is the distance between images [pixel] for stacks without size information.
         """
         self._clear()
-        ids = tuple(s.uid for s in series)
-        new_series = ids != self._series_ids
-        self._series_ids = ids
-        if len(series) < 2:
-            self.info.setText(NO_SERIES_TEXT)
+        (dz, _dy, _dx), unit = stack_spacing(stack, image_gap) if stack else ((1.0, 1.0, 1.0), "")
+        key = (tuple(s.uid for s in stack), dz)
+        changed = key != self._stack_key  # other images or another scale: the old view point is useless
+        self._stack_key = key
+        if len(stack) < 2:
+            self.info.setText(NO_STACK_TEXT)
             return
-        volume, spacing = build_label_volume(series)
+        volume, spacing = build_label_volume(stack, image_gap)
         if merge:
             volume = (volume > 0).astype(np.uint16)
         self._size = volume_size(volume, spacing)
         self._dz = spacing[0]
         meshes = build_meshes(volume, spacing)
         self.mesh_count = len(meshes)
-        segmented = sum(1 for s in series if s.masks)
+        segmented = sum(1 for s in stack if s.masks)
         self.info.setText(
-            f"{len(series)} スライス中 {segmented} スライスにマスク ／ {len(meshes)} オブジェクト ／ "
-            f"スライス間隔 {spacing[0]:.2f} mm" + ("" if meshes else " ／ セグメンテーションを実行すると表示されます")
+            f"{len(stack)} 枚中 {segmented} 枚にマスク ／ {len(meshes)} オブジェクト ／ "
+            f"画像の間隔 {dz:.2f} {unit}".rstrip() + ("" if meshes else " ／ セグメンテーションを実行すると表示されます")
         )
         if self.view is None:
             return
@@ -99,18 +103,18 @@ class View3D(QtWidgets.QWidget):
             item = gl.GLMeshItem(meshdata=data, smooth=True, shader=_surface_shader(), color=color, glOptions="opaque")
             self.view.addItem(item)
             self._mesh_items.append(item)
-        if new_series:
+        if changed:
             self.reset_camera()
-        self.set_current(series, current)
+        self.set_current(stack, current)
 
-    def set_current(self, series: list[ImageItem], current: ImageItem | None) -> None:
-        """Show the position of the currently displayed slice."""
+    def set_current(self, stack: list[ImageItem], current: ImageItem | None) -> None:
+        """Show the position of the currently displayed image."""
         self._remove(self._slice_item)
         self._slice_item = None
-        if self.view is None or current is None or current not in series or len(series) < 2:
+        if self.view is None or current is None or current not in stack or len(stack) < 2:
             return
         sx, sy, _ = self._size
-        z = series.index(current) * self._dz
+        z = stack.index(current) * self._dz
         rect = np.array([[0, 0, z], [sx, 0, z], [sx, sy, z], [0, sy, z], [0, 0, z]], dtype=np.float32)
         self._slice_item = self._lines(rect, (1.0, 0.85, 0.2, 1.0), 2.0, "line_strip")
         self.view.addItem(self._slice_item)

@@ -18,13 +18,16 @@ from .canvas import MODE_AUTO, MODE_BOX, MODE_POINT, MODE_TEXT, Canvas
 from .engine import DEFAULT_MODEL_ID, AutoParams, ModelLoadError, Sam3Engine
 from .export import SaveOptions, planned_files, save_items
 from .imaging import (
-    COLOR_EXTS, DICOM_EXTS, ImageItem, PointPrompt, assign_unique_names, color_for, expand_paths, load_paths, sort_items,
+    COLOR_EXTS, DICOM_EXTS, NIFTI_EXTS, ImageItem, PointPrompt, assign_unique_names, color_for, expand_paths, file_ext,
+    load_paths, sort_items,
 )
-from .ops import apply_results, copy_boxes, series_of
+from .ops import apply_results, copy_boxes, series_of, stack_of
 from .view3d import View3D
+from .volume import has_physical_spacing
 
 FILE_FILTER = (
-    "画像 / DICOM (" + " ".join(f"*{e}" for e in sorted(COLOR_EXTS | DICOM_EXTS)) + ");;すべてのファイル (*)"
+    "画像 / DICOM / NIfTI (" + " ".join(f"*{e}" for e in sorted(COLOR_EXTS | DICOM_EXTS | NIFTI_EXTS))
+    + ");;すべてのファイル (*)"
 )
 CT_PRESETS = [("脳", 40, 80), ("縦隔", 40, 400), ("腹部", 50, 350), ("肺", -600, 1500), ("骨", 400, 1800)]  # WL, WW
 MODE_LABELS = {MODE_AUTO: "全自動", MODE_POINT: "Point", MODE_BOX: "Bounding box", MODE_TEXT: "Text"}
@@ -44,10 +47,12 @@ box は画像ごとに保持され、画像を切り替えても消えません�
 同じオブジェクト番号の点が 1 つのマスクになります。<br><br>
 <b>Text モード</b><br>
 英語の短い名詞句（例: liver, red car）を入力して実行すると、一致するすべての物体を抽出します。<br><br>
-<b>表示条件（DICOM など）</b><br>
+<b>表示条件（DICOM / NIfTI など）</b><br>
 Window Width (WW) / Window Level (WL) を変更できます。SAM3 には表示中の濃淡に変換した画像が入力されます。<br><br>
 <b>3D 表示</b><br>
-DICOM シリーズの各スライスのマスクを積み上げて表示します。左ドラッグ: 回転 ／ ホイール: 拡大・縮小 ／ 中ボタンドラッグ: 移動"""
+読み込んだ画像のマスクを一覧の順に積み上げて表示します。DICOM シリーズ・NIfTI ボリュームはそのスライスを、
+それ以外は表示中の画像と同じ大きさの画像を積み上げます（間隔は「3D: 画像の間隔」で指定）。<br>
+左ドラッグ: 回転 ／ ホイール: 拡大・縮小 ／ 中ボタンドラッグ: 移動"""
 
 
 class Worker(QtCore.QThread):
@@ -197,7 +202,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.items: list[ImageItem] = []
         self.index = -1
         self.worker: Worker | None = None
-        self._series: list[ImageItem] = []
+        self._series: list[ImageItem] = []  # slices sharing the display window (DICOM series / NIfTI volume)
+        self._stack: list[ImageItem] = []  # images stacked in the 3D view
         self._timer3d = QtCore.QTimer(self)
         self._timer3d.setSingleShot(True)
         self._timer3d.setInterval(400)
@@ -242,7 +248,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.canvas.navigate.connect(self.step)
         self.view3d = View3D()
         box2d = self._titled("2D 表示（セグメンテーション操作）", self.canvas)
-        box3d = self._titled("3D 表示（DICOM シリーズのマスクを積み上げ）", self.view3d)
+        box3d = self._titled("3D 表示（各画像のマスクを積み上げ）", self.view3d)
         self.views = QtWidgets.QSplitter(Qt.Orientation.Horizontal)
         self.views.addWidget(box2d)
         self.views.addWidget(box3d)
@@ -434,7 +440,7 @@ class MainWindow(QtWidgets.QMainWindow):
         row.addWidget(self.cmb_preset, 1)
         row.addWidget(btn_reset)
         form.addRow(row)
-        self.chk_window_series = QtWidgets.QCheckBox("同じシリーズの全スライスに適用")
+        self.chk_window_series = QtWidgets.QCheckBox("同じシリーズ / ボリュームの全スライスに適用")
         self.chk_window_series.setChecked(True)
         form.addRow(self.chk_window_series)
         return self.grp_window
@@ -455,7 +461,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.chk_merge3d.toggled.connect(self._rebuild_3d)
         btn_camera = QtWidgets.QPushButton("3D 視点をリセット")
         btn_camera.clicked.connect(self.view3d.reset_camera)
+        self.spin_gap = QtWidgets.QDoubleSpinBox()
+        self.spin_gap.setRange(0.1, 1000.0)
+        self.spin_gap.setDecimals(1)
+        self.spin_gap.setValue(1.0)
+        self.spin_gap.setSuffix(" 画素")
+        self.spin_gap.setKeyboardTracking(False)
+        self.spin_gap.setEnabled(False)
+        self.spin_gap.setToolTip(
+            "画素の大きさの情報を持たない画像（PNG / JPEG など）を積み上げるときの、隣り合う画像の間隔です。\n"
+            "DICOM シリーズと NIfTI ではファイルに記録された間隔を使います。"
+        )
+        self.spin_gap.valueChanged.connect(lambda _value: self._timer3d.start())
         form.addRow(self.chk_merge3d)
+        form.addRow("3D: 画像の間隔:", self.spin_gap)
         form.addRow(btn_camera)
         return group
 
@@ -551,12 +570,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_window_controls()
         self._refresh_results()
         self._update_buttons()
-        series = series_of(self.items, item)
-        if [s.uid for s in series] != [s.uid for s in self._series]:
-            self._series = series
+        self._series = series_of(self.items, item)
+        stack = stack_of(self.items, item)
+        if [s.uid for s in stack] != [s.uid for s in self._stack]:
+            self._stack = stack
+            self.spin_gap.setEnabled(len(stack) >= 2 and not has_physical_spacing(stack))
             self._rebuild_3d()
         else:
-            self.view3d.set_current(self._series, item)
+            self.view3d.set_current(self._stack, item)
 
     def _update_buttons(self) -> None:
         item, n = self.current, len(self.items)
@@ -641,7 +662,8 @@ class MainWindow(QtWidgets.QMainWindow):
         item = self.current
         enabled = item is not None and item.has_window
         self.grp_window.setEnabled(enabled)
-        self.cmb_preset.setEnabled(enabled and item.unit == "HU")
+        # CT presets: DICOM CT, and NIfTI (which does not record the modality)
+        self.cmb_preset.setEnabled(enabled and (item.unit == "HU" or file_ext(item.path) in NIFTI_EXTS))
         if not enabled:
             return
         vmin, vmax = item.value_range
@@ -720,7 +742,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if any(it is self.current for it in items):
             self.canvas.refresh_overlay()
             self._refresh_results()
-        if any(any(it is s for s in self._series) for it in items):
+        if any(any(it is s for s in self._stack) for it in items):
             self._timer3d.start()
         self._update_buttons()
 
@@ -749,7 +771,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _rebuild_3d(self, *_args) -> None:
         self._timer3d.stop()
-        self.view3d.set_series(self._series, self.current, merge=self.chk_merge3d.isChecked())
+        self.view3d.set_stack(
+            self._stack, self.current, merge=self.chk_merge3d.isChecked(), image_gap=self.spin_gap.value()
+        )
 
     # ------------------------------------------------------------- segmentation
     def run_segmentation(self, all_images: bool) -> None:
@@ -864,7 +888,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def open_folder_dialog(self) -> None:
         start = str(self.settings.value("last_dir", ""))
-        path = QtWidgets.QFileDialog.getExistingDirectory(self, "フォルダを開く（DICOM シリーズなど）", start)
+        path = QtWidgets.QFileDialog.getExistingDirectory(self, "フォルダを開く（DICOM シリーズ、連番画像など）", start)
         if path:
             self.settings.setValue("last_dir", path)
             self.open_paths([path])

@@ -11,6 +11,7 @@ from easysegmentator.app import MainWindow
 from easysegmentator.canvas import MODE_AUTO, MODE_BOX, MODE_POINT, MODE_TEXT
 from easysegmentator.export import SaveOptions
 from easysegmentator.imaging import BoxPrompt, MaskResult
+from easysegmentator.view3d import NO_STACK_TEXT
 
 
 class FakeEngine:
@@ -299,7 +300,8 @@ def test_window_controls_disabled_for_colour_images(win, tmp_path):
     Image.fromarray(np.full((50, 70, 3), 90, np.uint8)).save(tmp_path / "photo.png")
     assert win.open_paths([str(tmp_path / "photo.png")]) == 1
     assert win.current.name == "photo.png" and not win.grp_window.isEnabled()
-    assert win.view3d.mesh_count == 0 and "DICOM" in win.view3d.info.text()
+    # the photo has another size than the CT slices: nothing to stack it with
+    assert win.view3d.mesh_count == 0 and win.view3d.info.text() == NO_STACK_TEXT
     win.set_index(0)
     assert win.grp_window.isEnabled()
 
@@ -337,3 +339,84 @@ def test_real_transformers_models_through_the_gui(win, tiny_engine, dialogs):
         wait_idle(win)
     assert not [d for d in dialogs if d[0] == "critical"]
     assert all(m.shape == (96, 128) for m in win.current.masks)
+
+
+# ------------------------------------------------- NIfTI and stacking of any images
+@pytest.fixture
+def empty_win(qapp, dialogs, tmp_path):
+    w = MainWindow(engine=FakeEngine())
+    w.settings = QtCore.QSettings(str(tmp_path / "settings.ini"), QtCore.QSettings.Format.IniFormat)
+    w.resize(1400, 900)
+    w.show()
+    qapp.processEvents()
+    yield w
+    w.close()
+
+
+def test_nifti_volume_in_the_gui(empty_win, tmp_path):
+    import nibabel as nib
+
+    win = empty_win
+    data = np.full((64, 48, 5), -1000, np.int16)
+    data[20:40, 10:30, :] = 60
+    img = nib.Nifti1Image(data, np.diag([0.5, 0.5, 3.0, 1.0]))
+    img.header.set_xyzt_units("mm")
+    nib.save(img, str(tmp_path / "ct.nii.gz"))
+
+    assert win.open_paths([str(tmp_path / "ct.nii.gz")]) == 5
+    assert win.list.count() == 5 and win.current.name == "ct.nii.gz [slice 000]"
+    assert (win.current.width, win.current.height) == (64, 48)
+    assert win.grp_window.isEnabled() and win.cmb_preset.isEnabled() and not win.spin_gap.isEnabled()
+    win._on_preset(4)  # lung preset: applied to every slice of the volume
+    assert all((it.window_center, it.window_width) == (-600.0, 1500.0) for it in win.items)
+
+    win.current.boxes = [BoxPrompt(10, 8, 40, 30)]
+    for i in (1, 2):
+        win.btn_next.click()
+        win.btn_copy_prev.click()
+    win.btn_run_all.click()
+    wait_idle(win)
+    assert [len(it.masks) for it in win.items] == [1, 1, 1, 0, 0]
+    win._rebuild_3d()
+    assert win.view3d.mesh_count == 1
+    assert "5 枚中 3 枚" in win.view3d.info.text() and "3.00 mm" in win.view3d.info.text()
+    assert win.view3d._size == pytest.approx((64 * 0.5, 48 * 0.5, 5 * 3.0))
+
+    written = win.save_masks(str(tmp_path / "out"), SaveOptions(binary=True, label=False), confirm=False)
+    assert sorted(os.path.basename(p) for p in written) == [
+        "ct_slice_000_mask.png", "ct_slice_001_mask.png", "ct_slice_002_mask.png"]
+    assert np.asarray(Image.open(written[0])).shape == (48, 64)
+
+
+def test_masks_of_ordinary_images_are_stacked_in_3d(empty_win, tmp_path):
+    win = empty_win
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    for n in range(4):
+        Image.fromarray(np.full((60, 80, 3), 50 * n, np.uint8)).save(folder / f"img{n}.png")
+    Image.fromarray(np.zeros((100, 120, 3), np.uint8)).save(folder / "big.png")  # another size
+    assert win.open_paths([str(folder)]) == 5
+    assert win.current.name == "big.png" and win.view3d.info.text() == NO_STACK_TEXT  # nothing of its size
+    assert not win.spin_gap.isEnabled() and not win.grp_window.isEnabled()
+
+    win.set_index(1)
+    assert win.current.name == "img0.png" and win.spin_gap.isEnabled()
+    assert "4 枚中 0 枚" in win.view3d.info.text()
+    for it in win.items[1:4]:
+        it.boxes = [BoxPrompt(10, 10, 50, 40)]
+    win.btn_run_all.click()
+    wait_idle(win)
+    assert [len(it.masks) for it in win.items] == [0, 1, 1, 1, 0]
+    win._rebuild_3d()
+    assert win.view3d.mesh_count == 1  # the three masks form one object
+    assert "4 枚中 3 枚" in win.view3d.info.text() and "1.00 px" in win.view3d.info.text()
+    assert win.view3d._size == pytest.approx((80, 60, 4))
+
+    win.spin_gap.setValue(10)  # distance between the images
+    win._rebuild_3d()
+    assert "10.00 px" in win.view3d.info.text() and win.view3d._size == pytest.approx((80, 60, 40))
+
+    win.set_index(0)  # the image of another size is not part of that stack
+    assert win.view3d.mesh_count == 0 and win.view3d.info.text() == NO_STACK_TEXT
+    win.set_index(2)
+    assert win.view3d.mesh_count == 1

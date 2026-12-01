@@ -8,10 +8,13 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 
-from .imaging import COLOR_EXTS, DICOM_EXTS, ImageItem, color_for
+from .imaging import COLOR_EXTS, DICOM_EXTS, NIFTI_EXTS, ImageItem, color_for
 
 _EXT_RE = re.compile(
-    r"\.(?:" + "|".join(sorted(e[1:] for e in COLOR_EXTS | DICOM_EXTS)) + r")(?=$| \[| \()", re.IGNORECASE
+    r"\.(?:"
+    + "|".join(re.escape(e[1:]) for e in sorted(COLOR_EXTS | DICOM_EXTS | NIFTI_EXTS, key=len, reverse=True))
+    + r")(?=$| \[| \()",
+    re.IGNORECASE,
 )
 
 
@@ -63,7 +66,7 @@ def overlay_rgb(item: ImageItem, alpha: float = 0.45) -> np.ndarray:
 
 
 def safe_stem(name: str) -> str:
-    """File name stem for an image name ("ct001.dcm [frame 2]" -> "ct001_frame_2")."""
+    """File name stem for an image name ("ct001.dcm [frame 2]" -> "ct001_frame_2", "a.nii.gz" -> "a")."""
     stem = _EXT_RE.sub("", name)
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem)
     stem = re.sub(r"[\[\]()]", "", stem).strip(" .")
