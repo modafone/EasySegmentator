@@ -51,15 +51,18 @@ class BoxPrompt:
     y1: float
     x2: float
     y2: float
+    obj: int = 0  # object number (0 = not assigned: numbered automatically, see ops.box_numbers)
 
     def normalized(self) -> "BoxPrompt":
-        return BoxPrompt(min(self.x1, self.x2), min(self.y1, self.y2), max(self.x1, self.x2), max(self.y1, self.y2))
+        return BoxPrompt(
+            min(self.x1, self.x2), min(self.y1, self.y2), max(self.x1, self.x2), max(self.y1, self.y2), self.obj
+        )
 
     def clamped(self, width: float, height: float) -> "BoxPrompt":
         b = self.normalized()
         return BoxPrompt(
             min(max(b.x1, 0.0), width), min(max(b.y1, 0.0), height),
-            min(max(b.x2, 0.0), width), min(max(b.y2, 0.0), height),
+            min(max(b.x2, 0.0), width), min(max(b.y2, 0.0), height), b.obj,
         )
 
     def as_xyxy(self) -> list[float]:
@@ -67,7 +70,7 @@ class BoxPrompt:
         return [float(b.x1), float(b.y1), float(b.x2), float(b.y2)]
 
     def copy(self) -> "BoxPrompt":
-        return BoxPrompt(self.x1, self.y1, self.x2, self.y2)
+        return BoxPrompt(self.x1, self.y1, self.x2, self.y2, self.obj)
 
     @property
     def width(self) -> float:

@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 
 from .export import overlay_rgba
 from .imaging import BoxPrompt, ImageItem, PointPrompt, color_for
-from .ops import MIN_BOX
+from .ops import MIN_BOX, box_numbers
 
 MODE_AUTO, MODE_POINT, MODE_BOX, MODE_TEXT = "auto", "point", "box", "text"
 HIT_TOLERANCE = 7.0  # [view pixel] distance within which an edge / corner / point is grabbed
@@ -121,6 +121,12 @@ class Canvas(QtWidgets.QGraphicsView):
     def _changed(self) -> None:
         self.viewport().update()
         self.promptsChanged.emit()
+
+    def prompts_replaced(self) -> None:
+        """The prompts of the displayed image were replaced from outside (e.g. by the 3D segmentation)."""
+        self._drag = None  # a running drag refers to a box that may be gone
+        self.selected_box = -1
+        self.viewport().update()
 
     def _clamp(self, pos: QtCore.QPointF) -> tuple[float, float]:
         return (min(max(pos.x(), 0.0), float(self.item.width)), min(max(pos.y(), 0.0), float(self.item.height)))
@@ -356,10 +362,11 @@ class Canvas(QtWidgets.QGraphicsView):
         boxes = list(enumerate(self.item.boxes)) if self.mode == MODE_BOX else []
         if self._drag is not None and self._drag["kind"] == "new":
             boxes.append((len(self.item.boxes), self._drag["box"]))
+        numbers = box_numbers([box for _, box in boxes])  # object numbers: tag and colour of the boxes
         for i, box in boxes:
             x1, y1, x2, y2 = box.as_xyxy()
             r = QtCore.QRectF(to_view.map(QtCore.QPointF(x1, y1)), to_view.map(QtCore.QPointF(x2, y2)))
-            color = QtGui.QColor(*color_for(i))
+            color = QtGui.QColor(*color_for(numbers[i] - 1))
             selected = i == self.selected_box
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QtGui.QPen(QtGui.QColor(0, 0, 0, 160), 4.0 if selected else 3.0))
@@ -377,7 +384,7 @@ class Canvas(QtWidgets.QGraphicsView):
                     for hy in (r.top(), cy, r.bottom()):
                         if (hx, hy) != (cx, cy):
                             painter.drawRect(QtCore.QRectF(hx - 3.5, hy - 3.5, 7.0, 7.0))
-            self._draw_tag(painter, r.left(), r.top() - 3.0, str(i + 1), color)
+            self._draw_tag(painter, r.left(), r.top() - 3.0, str(numbers[i]), color)
         for p in self.item.points if self.mode == MODE_POINT else []:
             c = to_view.map(QtCore.QPointF(p.x, p.y))
             fill = QtGui.QColor(40, 200, 80) if p.positive else QtGui.QColor(230, 50, 50)

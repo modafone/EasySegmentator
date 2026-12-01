@@ -18,10 +18,11 @@ from .canvas import MODE_AUTO, MODE_BOX, MODE_POINT, MODE_TEXT, Canvas
 from .engine import DEFAULT_MODEL_ID, AutoParams, ModelLoadError, Sam3Engine
 from .export import SaveOptions, planned_files, save_items
 from .imaging import (
-    COLOR_EXTS, DICOM_EXTS, NIFTI_EXTS, ImageItem, PointPrompt, assign_unique_names, color_for, expand_paths, file_ext,
+    COLOR_EXTS, DICOM_EXTS, NIFTI_EXTS, BoxPrompt, ImageItem, PointPrompt, assign_unique_names, color_for, expand_paths, file_ext,
     load_paths, sort_items,
 )
-from .ops import apply_results, copy_boxes, series_of, stack_of
+from .ops import apply_object_masks, apply_results, box_numbers, copy_boxes, series_of, stack_of
+from .propagate import PropagationParams, propagate_boxes
 from .view3d import View3D
 from .volume import has_physical_spacing
 
@@ -42,6 +43,12 @@ Shift + drag inside a box: move the whole box<br>
 Click: select a box / Right click or Delete: delete a box<br>
 Boxes are kept per image; they are not lost when you switch images.<br>
 "Copy from previous image" / "Copy from next image" copy the boxes of the neighbouring image to the current image.<br><br>
+<b>3D segmentation (Bounding box mode)</b><br>
+Draw the boxes on one image and press "Run 3D segmentation". The image is segmented; the box around each mask,
+enlarged by the margin, becomes the box of the neighbouring image, which is segmented in turn, and so on.
+An object ends where its mask has no more pixels than the given area (that last mask is not kept).<br>
+The masks and boxes of the images the run goes through are replaced. With "Add to existing results" the other
+objects are kept and newly drawn boxes get new object numbers.<br><br>
 <b>Point mode</b><br>
 Left click: include (+) / Right click: exclude (-) / Ctrl + click: delete a point<br>
 The points with the same object number give one mask.<br><br>
@@ -60,6 +67,7 @@ class Worker(QtCore.QThread):
 
     progress = QtCore.Signal(str)
     itemDone = QtCore.Signal(object, object)  # ImageItem, list[MaskResult | None]
+    sliceDone = QtCore.Signal(object, object, object)  # 3D segmentation: ImageItem, {object: mask}, {object: box} | None
     done = QtCore.Signal(object)
     failed = QtCore.Signal(str)
 
@@ -191,6 +199,59 @@ class SaveDialog(QtWidgets.QDialog):
         return self.edit_dir.text().strip(), options, self.rad_current.isChecked()
 
 
+class PageStack(QtWidgets.QWidget):
+    """Shows one of several pages and is as tall as that page.
+
+    QStackedWidget always asks for the height of its tallest page, which leaves a gap under the short ones.
+    """
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None):
+        super().__init__(parent)
+        self._pages: list[QtWidgets.QWidget] = []
+        self._index = -1
+        self._layout = QtWidgets.QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+
+    def addWidget(self, page: QtWidgets.QWidget) -> int:
+        self._pages.append(page)
+        self._layout.addWidget(page)
+        page.setVisible(False)  # hidden pages take no room in the layout
+        if self._index < 0:
+            self.setCurrentIndex(0)
+        return len(self._pages) - 1
+
+    def count(self) -> int:
+        return len(self._pages)
+
+    def currentIndex(self) -> int:
+        return self._index
+
+    def currentWidget(self) -> QtWidgets.QWidget | None:
+        return self._pages[self._index] if self._index >= 0 else None
+
+    def widget(self, index: int) -> QtWidgets.QWidget | None:
+        return self._pages[index] if 0 <= index < len(self._pages) else None
+
+    def setCurrentIndex(self, index: int) -> None:
+        if not 0 <= index < len(self._pages):
+            return
+        self._index = index
+        for i, page in enumerate(self._pages):
+            page.setVisible(i == index)
+        self.updateGeometry()
+
+    def _widest(self, size: QtCore.QSize, minimum: bool) -> QtCore.QSize:
+        # width of the widest page, so that the panel does not change width with the mode
+        widths = [(page.minimumSizeHint() if minimum else page.sizeHint()).width() for page in self._pages]
+        return QtCore.QSize(max([size.width(), *widths]), size.height())
+
+    def sizeHint(self) -> QtCore.QSize:
+        return self._widest(super().sizeHint(), False)
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        return self._widest(super().minimumSizeHint(), True)
+
+
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, engine: Sam3Engine | None = None):
         super().__init__()
@@ -204,6 +265,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.worker: Worker | None = None
         self._series: list[ImageItem] = []  # slices sharing the display window (DICOM series / NIfTI volume)
         self._stack: list[ImageItem] = []  # images stacked in the 3D view
+        self._labels3d: set[int] = set()  # object numbers of the running 3D segmentation
         self._timer3d = QtCore.QTimer(self)
         self._timer3d.setSingleShot(True)
         self._timer3d.setInterval(400)
@@ -322,7 +384,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.mode_buttons[mode] = button
             row.addWidget(button)
         gl.addLayout(row)
-        self.stack = QtWidgets.QStackedWidget()
+        self.stack = PageStack()
         gl.addWidget(self.stack)
 
         # automatic
@@ -386,6 +448,32 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lbl_boxes = QtWidgets.QLabel("")
         vl.addWidget(self.lbl_boxes)
         vl.addWidget(self._hint("Drag: draw  /  Drag an edge or corner: adjust  /  Shift + drag: move  /  Right click: delete"))
+        group3d = QtWidgets.QGroupBox("3D segmentation")
+        form = QtWidgets.QFormLayout(group3d)
+        self.spin_margin = QtWidgets.QSpinBox()
+        self.spin_margin.setRange(0, 500)
+        self.spin_margin.setValue(5)
+        self.spin_margin.setSuffix(" px")
+        self.spin_margin.setToolTip("Added on every side of the box around a mask before it is used on the neighbouring image")
+        self.spin_min_area = QtWidgets.QSpinBox()
+        self.spin_min_area.setRange(0, 100_000_000)
+        self.spin_min_area.setValue(50)
+        self.spin_min_area.setSuffix(" px")
+        self.spin_min_area.setToolTip("An object ends at the image where its mask has this many pixels or fewer (that mask is not kept)")
+        self.cmb_direction = QtWidgets.QComboBox()
+        for label, value in (("Both directions", "both"), ("Next images only", "forward"), ("Previous images only", "backward")):
+            self.cmb_direction.addItem(label, value)
+        self.btn_run_3d = QtWidgets.QPushButton("Run 3D segmentation")
+        self.btn_run_3d.clicked.connect(self.run_3d_segmentation)
+        form.addRow("Box margin:", self.spin_margin)
+        form.addRow("Stop at mask area <=", self.spin_min_area)
+        form.addRow("Direction:", self.cmb_direction)
+        form.addRow(self.btn_run_3d)
+        form.addRow(self._hint(
+            "Segments this image with its boxes, then follows each object through the neighbouring images: "
+            "the box around the mask plus the margin is the box of the next image."
+        ))
+        vl.addWidget(group3d)
         self.stack.addWidget(page)
 
         # text
@@ -589,6 +677,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_delete_box.setEnabled(item is not None)
         self.btn_run.setEnabled(idle and item is not None)
         self.btn_run_all.setEnabled(idle and n > 0)
+        self.btn_run_3d.setEnabled(idle and item is not None)
         self.btn_save.setEnabled(idle and any(it.masks for it in self.items))
         self.lbl_boxes.setText(f"Boxes on this image: {len(item.boxes)}" if item else "")
 
@@ -827,22 +916,115 @@ class MainWindow(QtWidgets.QMainWindow):
                     results = engine.segment_points(rgb, points, cache_key=key)
                 elif mode == MODE_BOX:
                     results = engine.segment_boxes(rgb, boxes, cache_key=key)
+                    if not append:  # the object number of a mask is the number of its box
+                        numbers = box_numbers(boxes)
+                        by_number = [None] * max(numbers)
+                        for number, result in zip(numbers, results):
+                            by_number[number - 1] = result
+                        results = by_number
                 else:
                     results = engine.segment_text(rgb, text, threshold, cache_key=key)
                 worker.itemDone.emit(item, results)
                 done += 1
             return done, len(jobs), worker.cancelled
 
+        self._start_worker(task, self._on_run_done, append)
+
+    def _start_worker(self, task, on_done, append: bool) -> None:
         self._found = 0
         self._append = append
         self.worker = Worker(task, self)
         self.worker.progress.connect(lambda s: self.statusBar().showMessage(s))
         self.worker.itemDone.connect(self._on_item_done)
-        self.worker.done.connect(self._on_run_done)
+        self.worker.sliceDone.connect(self._on_slice_done)
+        self.worker.done.connect(on_done)
         self.worker.failed.connect(self._on_run_failed)
         self.worker.finished.connect(self._on_worker_finished)
         self._set_busy(True)
         self.worker.start()
+
+    # ---------------------------------------------------------- 3D segmentation
+    def run_3d_segmentation(self) -> None:
+        """Segment the current image with its boxes and follow the objects through the neighbouring images."""
+        item = self.current
+        if self.busy or item is None:
+            return
+        if not item.boxes:
+            QtWidgets.QMessageBox.information(self, "3D segmentation", "No bounding box has been drawn. Drag on the image to draw one.")
+            return
+        stack = stack_of(self.items, item)
+        if len(stack) < 2:
+            QtWidgets.QMessageBox.information(
+                self, "3D segmentation",
+                "3D segmentation needs two or more images of the same size (e.g. a DICOM series or a NIfTI volume).",
+            )
+            return
+        append = self.chk_append.isChecked()
+        # object numbers: boxes that carry a number keep it (the object is redone); with "add", boxes
+        # drawn by hand get numbers that no mask of the stack uses yet
+        reserved = {m.label for it in stack for m in it.masks} if append else ()
+        numbers = box_numbers(item.boxes, reserved)
+        for box, number in zip(item.boxes, numbers):
+            box.obj = number
+        self.canvas.viewport().update()
+        prompts = {number: box.copy() for number, box in zip(numbers, item.boxes)}
+        params = PropagationParams(
+            margin=float(self.spin_margin.value()), min_area=self.spin_min_area.value(),
+            direction=self.cmb_direction.currentData(),
+        )
+        windows = {it.uid: (it.window_center, it.window_width) for it in stack}  # snapshot: the user may keep editing
+        start = next(i for i, it in enumerate(stack) if it is item)
+        engine = self.engine
+
+        def task(worker: Worker):
+            engine.ensure_tracker(worker.progress.emit)
+            count = 0
+
+            def segment(it: ImageItem, boxes):
+                nonlocal count
+                count += 1
+                worker.progress.emit(f"3D segmentation... image {count}: {it.name}")
+                center, width = windows[it.uid]
+                key = (it.uid, center, width) if it.has_window else (it.uid,)
+                return engine.segment_boxes(it.display_rgb(center, width), boxes, cache_key=key)
+
+            return propagate_boxes(
+                stack, start, prompts, segment, params, on_slice=worker.sliceDone.emit, cancelled=lambda: worker.cancelled
+            )
+
+        self._labels3d = set(numbers)
+        self._start_worker(task, self._on_3d_done, append)
+
+    def _on_slice_done(self, item: ImageItem, masks, boxes) -> None:
+        """One image of a 3D segmentation is finished: store its masks and the boxes that were used."""
+        if not any(item is it for it in self.items):  # the image was closed meanwhile
+            return
+        labels = self._labels3d
+        self._found += apply_object_masks(item, masks, labels, keep_others=self._append)
+        if boxes is not None:  # not the start image, whose boxes are the user's
+            kept = []
+            if self._append:  # keep the boxes of the other objects, with their numbers
+                for box, number in zip(item.boxes, box_numbers(item.boxes)):
+                    if number not in labels:
+                        box.obj = number
+                        kept.append(box)
+            item.boxes = kept + [BoxPrompt(b.x1, b.y1, b.x2, b.y2, obj=label) for label, b in sorted(boxes.items())]
+            if item is self.current:
+                self.canvas.prompts_replaced()
+        self._masks_changed([item])
+
+    def _on_3d_done(self, result) -> None:
+        head = "cancelled" if result.cancelled else "done"
+        objects = ", ".join(f"#{label}: {len(indices)} image(s)" for label, indices in result.extent.items())
+        self._status(
+            f"3D segmentation {head}: {result.processed} image(s) segmented; masks kept for {objects} "
+            f"({self.engine.device_label()})", 20000,
+        )
+        if not result.cancelled and not any(result.extent.values()):
+            QtWidgets.QMessageBox.information(
+                self, "3D segmentation",
+                "No mask larger than the stop area was found on this image. Adjust the box or lower the stop area.",
+            )
 
     def _set_busy(self, busy: bool) -> None:
         self.btn_cancel.setVisible(busy)

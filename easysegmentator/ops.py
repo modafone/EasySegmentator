@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from .imaging import ImageItem, MaskResult
+from .imaging import BoxPrompt, ImageItem, MaskResult
 
 MIN_BOX = 2.0  # smallest usable box edge length [pixel]
 
@@ -23,6 +23,30 @@ def apply_results(item: ImageItem, results: list[MaskResult | None], append: boo
         new.append(result)
     item.masks = (item.masks + new) if append else new
     return len(new)
+
+
+def box_numbers(boxes: list[BoxPrompt], reserved=()) -> list[int]:
+    """Object number of every box.
+
+    A box keeps the number it carries (set by the 3D segmentation). The other boxes get the
+    smallest free numbers in list order, skipping ``reserved``; for boxes drawn by hand this
+    is simply 1, 2, 3, ...
+    """
+    numbers = [0] * len(boxes)
+    taken: set[int] = set()
+    for i, box in enumerate(boxes):
+        if box.obj > 0 and box.obj not in taken:
+            numbers[i] = box.obj
+            taken.add(box.obj)
+    blocked = taken | set(reserved)
+    candidate = 1
+    for i in range(len(boxes)):
+        if numbers[i] == 0:
+            while candidate in blocked:
+                candidate += 1
+            numbers[i] = candidate
+            blocked.add(candidate)
+    return numbers
 
 
 def copy_boxes(src: ImageItem, dst: ImageItem, replace: bool = True) -> int:
@@ -62,3 +86,17 @@ def stack_of(items: list[ImageItem], item: ImageItem | None) -> list[ImageItem]:
         it for it in items
         if (it.height, it.width) == size and (it.series_key is None or members[it.series_key] < 2)
     ]
+
+
+def apply_object_masks(item: ImageItem, masks: dict[int, MaskResult], labels, keep_others: bool = False) -> int:
+    """Store the masks of numbered objects (3D segmentation) in ``item``.
+
+    The previous masks with the numbers ``labels`` are replaced (all previous masks unless
+    ``keep_others``). ``masks`` maps object numbers to masks; it may be empty.
+    """
+    replaced = set(labels) | set(masks)
+    kept = [m for m in item.masks if m.label not in replaced] if keep_others else []
+    for label, mask in masks.items():
+        mask.label = label
+    item.masks = sorted(kept + list(masks.values()), key=lambda m: m.label)
+    return len(masks)

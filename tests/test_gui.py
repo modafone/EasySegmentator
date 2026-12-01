@@ -7,6 +7,7 @@ from PIL import Image
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
+from conftest import wait_idle
 from easysegmentator.app import MainWindow
 from easysegmentator.canvas import MODE_AUTO, MODE_BOX, MODE_POINT, MODE_TEXT
 from easysegmentator.export import SaveOptions
@@ -58,25 +59,6 @@ class FakeEngine:
 
 
 @pytest.fixture
-def dialogs(monkeypatch):
-    """Message boxes would block the tests: record them instead."""
-    shown = []
-
-    def fake(kind, result):
-        def show(parent, title, text="", *a, **k):
-            shown.append((kind, title, text))
-            return result
-        return staticmethod(show)
-
-    box = QtWidgets.QMessageBox
-    monkeypatch.setattr(box, "information", fake("information", box.StandardButton.Ok))
-    monkeypatch.setattr(box, "warning", fake("warning", box.StandardButton.Ok))
-    monkeypatch.setattr(box, "critical", fake("critical", box.StandardButton.Ok))
-    monkeypatch.setattr(box, "question", fake("question", box.StandardButton.Yes))
-    return shown
-
-
-@pytest.fixture
 def win(qapp, dialogs, ct_series):
     w = MainWindow(engine=FakeEngine())
     w.settings = QtCore.QSettings(str(ct_series / "settings.ini"), QtCore.QSettings.Format.IniFormat)
@@ -107,20 +89,28 @@ def drag(canvas, start, end, **kw):
     mouse(canvas, "release", *end, **kw)
 
 
-def wait_idle(w, timeout=60.0):
-    timer = QtCore.QElapsedTimer()
-    timer.start()
-    while w.busy and timer.elapsed() < timeout * 1000:
-        QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 20)
-    assert not w.busy, "segmentation did not finish"
-    QtWidgets.QApplication.processEvents()
-
-
 def xyxy(item):
     return [b.as_xyxy() for b in item.boxes]
 
 
 TOL = dict(abs=0.5)  # mouse positions are rounded to view pixels (the image is magnified several times)
+
+
+# ------------------------------------------------------------------ control panel
+def test_mode_panel_is_as_tall_as_the_page_shown(win, qapp):
+    heights = {}
+    for mode in (MODE_AUTO, MODE_POINT, MODE_BOX, MODE_TEXT):
+        win.mode_buttons[mode].click()
+        for _ in range(5):
+            qapp.processEvents()
+        page = win.stack.currentWidget()
+        assert win.mode == mode and page.isVisible()
+        assert [win.stack.widget(i).isVisible() for i in range(win.stack.count())].count(True) == 1
+        assert win.stack.height() == page.height()  # no empty space under a short page
+        heights[mode] = win.stack.height()
+        assert win.btn_run_3d.isVisible() == (mode == MODE_BOX)  # the controls of the other modes are hidden
+        assert win.spin_grid.isVisible() == (mode == MODE_AUTO)
+    assert heights[MODE_BOX] > heights[MODE_AUTO] > heights[MODE_POINT] > 0
 
 
 # ------------------------------------------------------------------ bounding boxes

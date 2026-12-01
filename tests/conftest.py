@@ -106,3 +106,36 @@ def tiny_engine():
     tokenizer = CLIPTokenizer(vocab=vocab, merges=[("c", "a"), ("ca", "t</w>")])
     engine.concept_processor = Sam3Processor(image_processor=image_processor, tokenizer=tokenizer)
     return engine
+
+
+@pytest.fixture
+def dialogs(monkeypatch):
+    """Message boxes would block the tests: record them instead."""
+    from PySide6 import QtWidgets
+
+    shown = []
+
+    def fake(kind, result):
+        def show(parent, title, text="", *a, **k):
+            shown.append((kind, title, text))
+            return result
+        return staticmethod(show)
+
+    box = QtWidgets.QMessageBox
+    monkeypatch.setattr(box, "information", fake("information", box.StandardButton.Ok))
+    monkeypatch.setattr(box, "warning", fake("warning", box.StandardButton.Ok))
+    monkeypatch.setattr(box, "critical", fake("critical", box.StandardButton.Ok))
+    monkeypatch.setattr(box, "question", fake("question", box.StandardButton.Yes))
+    return shown
+
+
+def wait_idle(window, timeout=60.0):
+    """Process events until the running segmentation of ``window`` has finished."""
+    from PySide6 import QtCore, QtWidgets
+
+    timer = QtCore.QElapsedTimer()
+    timer.start()
+    while window.busy and timer.elapsed() < timeout * 1000:
+        QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 20)
+    assert not window.busy, "segmentation did not finish"
+    QtWidgets.QApplication.processEvents()
