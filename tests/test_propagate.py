@@ -5,13 +5,13 @@ expected result is known exactly. These tests check the propagation, not SAM3.
 """
 import numpy as np
 import pytest
-from PySide6 import QtCore
+from PySide6 import QtCore, QtGui
 
-from conftest import wait_idle, write_ct_slice
-from easysegmentator.app import MainWindow
+from conftest import dispose, wait_idle, write_ct_slice
+from easysegmentator.app import RUN_3D_COLOR, MainWindow
 from easysegmentator.imaging import BoxPrompt, ImageItem, MaskResult
 from easysegmentator.ops import apply_object_masks, box_numbers
-from easysegmentator.propagate import PropagationParams, box_around, propagate_boxes
+from easysegmentator.propagate import PropagationParams, box_around, propagate_boxes, remove_small_regions
 
 H, W, N = 60, 80, 12
 RADIUS = [0, 0, 3, 6, 9, 10, 9, 6, 3, 0, 0, 0]  # object 1: a disc that moves 2 px per image and ends on both sides
@@ -44,6 +44,24 @@ def bright_inside(image: np.ndarray, boxes) -> list:
     return out
 
 
+SPECK = 4  # pixels of the stray region that ``speckled`` adds to a mask
+
+
+def speckled(masks: list) -> list:
+    """What the user reported for SAM3: every mask comes with a small separate region next to the object."""
+    out = []
+    for mask in masks:
+        if mask is None:
+            out.append(None)
+            continue
+        full = mask.full()
+        x1, y0 = mask.bbox[2], mask.bbox[1]  # 2 x 2 pixels, two columns to the right of the object
+        assert x1 + 4 <= full.shape[1] and not full[y0:y0 + 2, x1 + 1:x1 + 5].any()
+        full[y0:y0 + 2, x1 + 2:x1 + 4] = True
+        out.append(MaskResult.from_full(full, mask.score, mask.source))
+    return out
+
+
 def make_stack() -> list[ImageItem]:
     stack = []
     for k in range(N):
@@ -58,17 +76,21 @@ def user_box(k: int, name: str) -> BoxPrompt:
     return box_around(MaskResult.from_full(truth(k)[name]), 2)
 
 
-def run(stack, start, prompts, **params):
+def run(stack, start, prompts, specks=False, **params):
     """Run the propagation; returns (result, {image index: {object: mask}}, {image index: {object: box} | None})."""
     masks, boxes = {}, {}
+    params.setdefault("remove_area", 0)  # the tests of the propagation itself run without the clean-up
 
     def on_slice(item, slice_masks, slice_boxes):
         k = stack.index(item)
         assert k not in masks, "an image was reported twice"
         masks[k], boxes[k] = slice_masks, slice_boxes
 
-    result = propagate_boxes(stack, start, prompts, lambda item, b: bright_inside(item.data[:, :, 0], b),
-                             PropagationParams(**params), on_slice=on_slice)
+    def segment(item, b):
+        found = bright_inside(item.data[:, :, 0], b)
+        return speckled(found) if specks else found
+
+    result = propagate_boxes(stack, start, prompts, segment, PropagationParams(**params), on_slice=on_slice)
     return result, masks, boxes
 
 
@@ -181,6 +203,77 @@ def test_box_numbers_and_object_masks():
     assert item.masks == []
 
 
+# ------------------------------------------------------------ removal of small regions
+def test_remove_small_regions():
+    full = np.zeros((H, W), bool)
+    full[10:20, 10:20] = True  # 100 pixels
+    full[20, 20] = True  # touches the block at a corner only: the same region
+    full[30:33, 40:43] = True  # 9 pixels
+    full[5, 60:70] = True  # 10 pixels
+    full[50, 3] = True  # 1 pixel
+    mask = MaskResult.from_full(full, 0.7, "box", label=4)
+
+    same, deleted = remove_small_regions(mask, 0)
+    assert same is mask and deleted == 0  # 0 switches the clean-up off
+    cleaned, deleted = remove_small_regions(mask, 9)  # "this many pixels or fewer"
+    assert deleted == 2 and cleaned.area == 111
+    expected = full.copy()
+    expected[30:33, 40:43] = False
+    expected[50, 3] = False
+    assert np.array_equal(cleaned.full(), expected)
+    assert cleaned.bbox == (10, 5, 70, 21) and cleaned.shape == (H, W)  # the bounding box shrinks with the mask
+    assert (cleaned.score, cleaned.source, cleaned.label) == (0.7, "box", 4)
+    assert np.array_equal(mask.full(), full)  # the mask passed in is not changed
+
+    cleaned, deleted = remove_small_regions(mask, 10)
+    assert deleted == 3 and cleaned.area == 101 and cleaned.bbox == (10, 10, 21, 21)
+    assert cleaned.full()[20, 20]  # the corner pixel belongs to the large region and stays
+    assert remove_small_regions(mask, 100)[0].area == 101 and remove_small_regions(mask, 101) == (None, 4)
+    solid = MaskResult.from_full(truth(5)["A"])
+    assert remove_small_regions(solid, 50) == (solid, 0)  # nothing to delete: the same mask comes back
+
+
+def test_small_regions_are_removed_on_every_image():
+    stack = make_stack()
+    start = {1: user_box(5, "A")}
+    clean = run(stack, 5, start, margin=6, min_area=AREA_R3)
+    noisy = run(stack, 5, start, specks=True, margin=6, min_area=AREA_R3)
+    fixed = run(stack, 5, start, specks=True, margin=6, min_area=AREA_R3, remove_area=SPECK)
+
+    assert clean[0].extent == {1: [3, 4, 5, 6, 7]} and noisy[0].removed == 0
+    for k in range(2, 9):  # without the clean-up the stray region is part of the result ...
+        assert noisy[1][k][1].area == truth(k)["A"].sum() + SPECK
+    assert noisy[2][6][1].as_xyxy() != clean[2][6][1].as_xyxy()  # ... it enlarges the box of the next image ...
+    assert noisy[0].extent == {1: [2, 3, 4, 5, 6, 7, 8]}  # ... and lifts the mask over the stop area (29 + 4 pixels)
+
+    assert fixed[0].extent == clean[0].extent and fixed[0].processed == clean[0].processed == 7
+    assert fixed[0].removed == 7  # one stray region on each of the 7 images that were segmented
+    for k in range(3, 8):
+        assert np.array_equal(fixed[1][k][1].full(), truth(k)["A"])  # start image included
+        assert fixed[1][k][1].bbox == clean[1][k][1].bbox
+    for k in (3, 4, 6, 7):
+        assert fixed[2][k][1].as_xyxy() == clean[2][k][1].as_xyxy()  # boxes come from the cleaned masks
+
+    kept = run(stack, 5, start, specks=True, margin=6, min_area=AREA_R3, remove_area=SPECK - 1)
+    assert kept[0].removed == 0 and kept[1][5][1].area == truth(5)["A"].sum() + SPECK  # larger than the limit: stays
+
+
+def test_stop_area_counts_the_pixels_left_after_the_removal():
+    stack = make_stack()
+    start = {1: user_box(5, "A")}
+    # images 2 and 8: the disc has 29 pixels, 33 with the stray region
+    assert run(stack, 5, start, specks=True, margin=6, min_area=30)[0].extent == {1: [2, 3, 4, 5, 6, 7, 8]}
+    assert run(stack, 5, start, specks=True, margin=6, min_area=30, remove_area=SPECK)[0].extent == {1: [3, 4, 5, 6, 7]}
+    # a limit above the object itself deletes it: the object ends there (here: on the start image)
+    result, masks, _ = run(stack, 5, start, specks=True, margin=6, min_area=0, remove_area=10_000)
+    assert result.extent == {1: []} and masks == {5: {}} and result.removed == 2
+    # objects are cleaned separately
+    result, masks, _ = run(stack, 5, {1: user_box(5, "A"), 2: user_box(5, "B")}, specks=True, margin=6,
+                           min_area=AREA_R3, remove_area=SPECK)
+    assert result.extent == {1: [3, 4, 5, 6, 7], 2: list(range(N))} and result.removed == 7 + N
+    assert all(np.array_equal(masks[k][2].full(), truth(k)["B"]) for k in range(N))
+
+
 # ------------------------------------------------------------------------------- GUI
 class BrightEngine:
     """Stand-in for Sam3Engine with the segmenter above."""
@@ -195,6 +288,13 @@ class BrightEngine:
 
     def segment_boxes(self, rgb, boxes, cache_key=None):
         return bright_inside(rgb[:, :, 0], boxes)
+
+
+class SpeckEngine(BrightEngine):
+    """The same, with a small stray region next to every object."""
+
+    def segment_boxes(self, rgb, boxes, cache_key=None):
+        return speckled(super().segment_boxes(rgb, boxes, cache_key))
 
 
 @pytest.fixture
@@ -213,13 +313,27 @@ def win(qapp, dialogs, tmp_path):
     assert w.open_paths([str(folder)]) == N
     w.spin_margin.setValue(6)
     w.spin_min_area.setValue(AREA_R3)
+    # "Remove regions <=" stays at its default (20 px): every object of this series is larger (29 px or more)
     qapp.processEvents()
     yield w
-    w.close()
+    dispose(w)
 
 
 def labels(win):
     return [[m.label for m in it.masks] for it in win.items]
+
+
+def used_box(win, index, number):
+    return next(b.as_xyxy() for b in win.items[index].boxes if b.obj == number)
+
+
+def contrast(a: QtGui.QColor, b: QtGui.QColor) -> float:
+    """WCAG contrast ratio of two colours."""
+    def luminance(c):
+        channels = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in (c.redF(), c.greenF(), c.blueF())]
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
 
 
 def run_3d(win, index, boxes):
@@ -247,6 +361,51 @@ def test_3d_segmentation_from_one_image(win):
     assert "12 image(s) segmented" in message and "#1: 5 image(s)" in message and "#2: 12 image(s)" in message
     win._rebuild_3d()
     assert win.view3d.mesh_count == 2 and "Masks on 12 of 12 images" in win.view3d.info.text()
+
+
+def test_small_regions_are_removed_in_the_gui(win):
+    assert win.spin_remove.value() == PropagationParams().remove_area == 20  # default of the control
+    assert win.spin_remove.suffix() == " px" and win.spin_remove.minimum() == 0
+    win.engine = SpeckEngine()
+
+    win.spin_remove.setValue(0)  # off: the stray regions are in the result
+    run_3d(win, 5, [user_box(5, "A"), user_box(5, "B")])
+    assert labels(win)[5] == [1, 2] and win.items[5].masks[0].area == truth(5)["A"].sum() + SPECK
+    assert "0 small region(s) removed" in win.statusBar().currentMessage()
+
+    win.spin_remove.setValue(SPECK)  # the size is the user's
+    run_3d(win, 5, win.items[5].boxes)
+    assert labels(win) == [[2], [2], [2], [1, 2], [1, 2], [1, 2], [1, 2], [1, 2], [2], [2], [2], [2]]
+    for k in range(N):
+        for mask in win.items[k].masks:
+            assert np.array_equal(mask.full(), truth(k)["A" if mask.label == 1 else "B"])
+    assert used_box(win, 6, 1) == box_around(MaskResult.from_full(truth(5)["A"]), 6).as_xyxy()
+    assert f"{7 + N} small region(s) removed" in win.statusBar().currentMessage()
+
+    win.set_index(5)  # an ordinary run is not cleaned: the removal belongs to the 3D segmentation
+    win.btn_run.click()
+    wait_idle(win)
+    assert win.items[5].masks[0].area == truth(5)["A"].sum() + SPECK
+
+
+def test_run_3d_button_is_larger_and_coloured(win, qapp):
+    button = win.btn_run_3d
+    for other in (win.btn_run, win.btn_copy_prev, win.btn_delete_box):
+        assert button.height() >= other.height() * 1.3
+    assert button.font().bold() and button.font().pointSizeF() > win.btn_run.font().pointSizeF()
+
+    def colours(widget):
+        image = widget.grab().toImage()
+        return {image.pixelColor(x, y).name() for x in range(4, image.width() - 4, 3) for y in range(4, image.height() - 4, 3)}
+
+    assert RUN_3D_COLOR in colours(button)  # the background really is drawn in the colour
+    assert RUN_3D_COLOR not in colours(win.btn_run) and RUN_3D_COLOR not in colours(win.btn_copy_prev)
+    fill = QtGui.QColor(RUN_3D_COLOR)
+    assert fill.hslSaturationF() > 0.6 and contrast(fill, QtGui.QColor("white")) >= 4.5  # vivid, text readable
+    button.setEnabled(False)
+    qapp.processEvents()
+    assert RUN_3D_COLOR not in colours(button)  # greyed out while it cannot be used
+    button.setEnabled(True)
 
 
 def test_rerun_replaces_the_previous_result(win):
@@ -302,6 +461,12 @@ def test_3d_segmentation_with_real_transformers_models(win, tiny_engine, dialogs
     """The same GUI path with the real SAM3 classes (tiny random weights): must run without an error."""
     win.engine = tiny_engine
     win.spin_min_area.setValue(0)
-    run_3d(win, 5, [user_box(5, "A"), user_box(5, "B")])
-    assert not [d for d in dialogs if d[0] == "critical"]
-    assert all(m.shape == (H, W) and m.label in (1, 2) for it in win.items for m in it.masks)
+    for remove in (0, 5):  # without and with the removal of small regions
+        win.spin_remove.setValue(remove)
+        run_3d(win, 5, [user_box(5, "A"), user_box(5, "B")])
+        assert not [d for d in dialogs if d[0] == "critical"]
+        assert all(m.shape == (H, W) and m.label in (1, 2) for it in win.items for m in it.masks)
+        if remove:
+            from scipy import ndimage
+            sizes = [np.bincount(ndimage.label(m.crop, structure=np.ones((3, 3)))[0].ravel())[1:] for it in win.items for m in it.masks]
+            assert all((s > remove).all() for s in sizes)  # no region of 5 pixels or fewer is left in any mask

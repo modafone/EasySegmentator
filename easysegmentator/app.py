@@ -46,6 +46,7 @@ Boxes are kept per image; they are not lost when you switch images.<br>
 <b>3D segmentation (Bounding box mode)</b><br>
 Draw the boxes on one image and press "Run 3D segmentation". The image is segmented; the box around each mask,
 enlarged by the margin, becomes the box of the neighbouring image, which is segmented in turn, and so on.
+Small separate regions are deleted from every mask first ("Remove regions <=", 0 switches this off).
 An object ends where its mask has no more pixels than the given area (that last mask is not kept).<br>
 The masks and boxes of the images the run goes through are replaced. With "Add to existing results" the other
 objects are kept and newly drawn boxes get new object numbers.<br><br>
@@ -60,6 +61,16 @@ Window Width (WW) and Window Level (WL) can be changed. SAM3 receives the image 
 The masks of the loaded images are stacked in list order. For a DICOM series / NIfTI volume its slices are stacked;
 otherwise the images of the same size as the current image are stacked (distance: "3D: image spacing").<br>
 Left drag: rotate / Wheel: zoom / Middle button drag: pan"""
+
+
+RUN_3D_COLOR = "#c2410c"  # "Run 3D segmentation" button: orange; white text on it has a contrast ratio of 5.2 : 1
+RUN_3D_STYLE = f"""
+QPushButton {{ background-color: {RUN_3D_COLOR}; color: white; border: 1px solid #8f2f08; border-radius: 4px; padding: 4px 12px; }}
+QPushButton:hover {{ background-color: #d5490f; }}
+QPushButton:pressed {{ background-color: #8f2f08; }}
+QPushButton:focus {{ border: 2px solid #5d1a08; }}
+QPushButton:disabled {{ background-color: #c8c8c8; color: #7d7d7d; border: 1px solid #b0b0b0; }}
+"""
 
 
 class Worker(QtCore.QThread):
@@ -451,27 +462,48 @@ class MainWindow(QtWidgets.QMainWindow):
         group3d = QtWidgets.QGroupBox("3D segmentation")
         form = QtWidgets.QFormLayout(group3d)
         self.spin_margin = QtWidgets.QSpinBox()
+        defaults = PropagationParams()
         self.spin_margin.setRange(0, 500)
-        self.spin_margin.setValue(5)
+        self.spin_margin.setValue(round(defaults.margin))
         self.spin_margin.setSuffix(" px")
         self.spin_margin.setToolTip("Added on every side of the box around a mask before it is used on the neighbouring image")
         self.spin_min_area = QtWidgets.QSpinBox()
         self.spin_min_area.setRange(0, 100_000_000)
-        self.spin_min_area.setValue(50)
+        self.spin_min_area.setValue(defaults.min_area)
         self.spin_min_area.setSuffix(" px")
-        self.spin_min_area.setToolTip("An object ends at the image where its mask has this many pixels or fewer (that mask is not kept)")
+        self.spin_min_area.setToolTip(
+            "An object ends at the image where its mask has this many pixels or fewer (that mask is not kept).\n"
+            "The pixels are counted after the small regions have been removed."
+        )
+        self.spin_remove = QtWidgets.QSpinBox()
+        self.spin_remove.setRange(0, 100_000_000)
+        self.spin_remove.setValue(defaults.remove_area)
+        self.spin_remove.setSuffix(" px")
+        self.spin_remove.setToolTip(
+            "On every image, separate regions of a mask with this many pixels or fewer are deleted (0: nothing is deleted).\n"
+            "Pixels that touch at an edge or a corner belong to the same region."
+        )
         self.cmb_direction = QtWidgets.QComboBox()
         for label, value in (("Both directions", "both"), ("Next images only", "forward"), ("Previous images only", "backward")):
             self.cmb_direction.addItem(label, value)
         self.btn_run_3d = QtWidgets.QPushButton("Run 3D segmentation")
         self.btn_run_3d.clicked.connect(self.run_3d_segmentation)
+        # the main action of this box: larger than the other buttons and in a colour of its own
+        self.btn_run_3d.setMinimumHeight(round(self.btn_run_3d.sizeHint().height() * 1.5))
+        font = self.btn_run_3d.font()
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.1)
+        self.btn_run_3d.setFont(font)
+        self.btn_run_3d.setStyleSheet(RUN_3D_STYLE)
         form.addRow("Box margin:", self.spin_margin)
+        form.addRow("Remove regions <=", self.spin_remove)
         form.addRow("Stop at mask area <=", self.spin_min_area)
         form.addRow("Direction:", self.cmb_direction)
         form.addRow(self.btn_run_3d)
         form.addRow(self._hint(
             "Segments this image with its boxes, then follows each object through the neighbouring images: "
-            "the box around the mask plus the margin is the box of the next image."
+            "the box around the mask plus the margin is the box of the next image. "
+            "Small separate regions are removed from every mask."
         ))
         vl.addWidget(group3d)
         self.stack.addWidget(page)
@@ -970,7 +1002,7 @@ class MainWindow(QtWidgets.QMainWindow):
         prompts = {number: box.copy() for number, box in zip(numbers, item.boxes)}
         params = PropagationParams(
             margin=float(self.spin_margin.value()), min_area=self.spin_min_area.value(),
-            direction=self.cmb_direction.currentData(),
+            remove_area=self.spin_remove.value(), direction=self.cmb_direction.currentData(),
         )
         windows = {it.uid: (it.window_center, it.window_width) for it in stack}  # snapshot: the user may keep editing
         start = next(i for i, it in enumerate(stack) if it is item)
@@ -1017,13 +1049,14 @@ class MainWindow(QtWidgets.QMainWindow):
         head = "cancelled" if result.cancelled else "done"
         objects = ", ".join(f"#{label}: {len(indices)} image(s)" for label, indices in result.extent.items())
         self._status(
-            f"3D segmentation {head}: {result.processed} image(s) segmented; masks kept for {objects} "
-            f"({self.engine.device_label()})", 20000,
+            f"3D segmentation {head}: {result.processed} image(s) segmented; masks kept for {objects}; "
+            f"{result.removed} small region(s) removed ({self.engine.device_label()})", 20000,
         )
         if not result.cancelled and not any(result.extent.values()):
             QtWidgets.QMessageBox.information(
                 self, "3D segmentation",
-                "No mask larger than the stop area was found on this image. Adjust the box or lower the stop area.",
+                "No mask larger than the stop area was found on this image. Adjust the box, "
+                "or lower the stop area or the size of the regions to remove.",
             )
 
     def _set_busy(self, busy: bool) -> None:

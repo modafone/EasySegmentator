@@ -7,7 +7,7 @@ from PIL import Image
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
-from conftest import wait_idle
+from conftest import dispose, wait_idle
 from easysegmentator.app import MainWindow
 from easysegmentator.canvas import MODE_AUTO, MODE_BOX, MODE_POINT, MODE_TEXT
 from easysegmentator.export import SaveOptions
@@ -68,7 +68,7 @@ def win(qapp, dialogs, ct_series):
     assert w.open_paths([str(ct_series)]) == 6
     qapp.processEvents()
     yield w
-    w.close()
+    dispose(w)
 
 
 def mouse(canvas, kind, x, y, button=Qt.MouseButton.LeftButton, mods=Qt.KeyboardModifier.NoModifier):
@@ -340,7 +340,7 @@ def empty_win(qapp, dialogs, tmp_path):
     w.show()
     qapp.processEvents()
     yield w
-    w.close()
+    dispose(w)
 
 
 def test_nifti_volume_in_the_gui(empty_win, tmp_path):

@@ -1,47 +1,48 @@
 # EasySegmentator
 
-Segment Anything Model 3（SAM3, `facebook/sam3`）で画像をセグメンテーションし、マスク画像をローカルに保存する Windows 用デスクトップアプリケーションです（Python / PySide6）。
+A Windows desktop application (Python / PySide6) that segments images with Segment Anything Model 3 (SAM3, `facebook/sam3`) and saves the mask images to a local folder.
 
 ![screenshot](docs/screenshot.png)
 
-※ このスクリーンショットは画面構成の例です。合成した CT 風データを使い、SAM3 の代わりにダミーの処理（box 内のしきい値処理）でマスクを作っています。SAM3 の実際の出力ではありません。box は 40 枚中 1 枚（21 枚目）にだけ入力し、「Run 3D segmentation」で残りの画像に広げた結果です。
+Note: this screenshot only illustrates the layout of the window. It was made with synthetic CT-like data, and the masks come from a stand-in for SAM3 (a threshold inside each box). It is not real SAM3 output. Boxes were drawn on one image out of 40 (image 21); "Run 3D segmentation" produced the masks of the other images.
 
-## 機能
+## Features
 
-- **画像の読み込み**: 1 枚または複数枚。ファイル選択、フォルダ選択、ドラッグ＆ドロップ
-  - カラー画像: PNG / JPEG / BMP / TIFF / WebP / GIF
-  - DICOM: CT などの単一フレーム・マルチフレーム、拡張子なしのファイル、JPEG / JPEG-LS / JPEG 2000 / RLE 圧縮。同じシリーズのスライスは位置順に並べます
-  - NIfTI: `.nii` / `.nii.gz`。ボリュームを 1 スライス 1 画像として読み込みます（4D はボリュームごと）
-- **セグメンテーション（SAM3）**
-  - Automatic（全自動: 画像全体に格子状の点を置いてすべての物体を抽出）
-  - Point（左クリック: 対象 / 右クリック: 対象外、オブジェクト番号ごとに 1 マスク）
-  - Bounding box（box 1 個につき 1 マスク）
-  - Text（英語の短い名詞句。一致する物体をすべて抽出）
-  - 現在の画像だけ、またはすべての画像に対して実行
-- **3D セグメンテーション**（Bounding box モード）
-  - 1 枚の画像に入力した box から始め、隣の画像へ順に box を引き継いで、連続した画像全体をセグメンテーション
-  - 引き継ぐ box は「マスクの外接矩形 + マージン」。マスクの画素数が指定値以下になった画像で終了
-- **Bounding box の編集**
-  - 入力済み box の各辺・角をマウスでドラッグして位置を変更
-  - Shift + ドラッグで box 全体を移動、右クリック / Delete で削除
-  - box は画像ごとに保持され、Previous Image / Next Image で切り替えても消えません
-  - 「Copy from previous image」「Copy from next image」ボタンで、隣の画像の box を表示中の画像にコピー
-- **表示**
-  - 2D 表示（操作画面）と、複数の画像のマスクを積み上げた 3D 表示（CT に限らず、カラー画像でも表示）
-  - Window Width (WW) / Window Level (WL) の調整、CT 用プリセット
-- **保存**（PNG、保存先フォルダを指定）
-  - `<画像名>_mask.png`: 2 値マスク（255 / 0）
-  - `<画像名>_label.png`: ラベル画像（画素値 = オブジェクト番号、256 個以上のときは 16 bit）
-  - `<画像名>_objNNN.png`: オブジェクト別マスク（任意）
-  - `<画像名>_overlay.png`: 表示画像にマスクを重ねた画像（任意）
+- **Loading images**: one image or many, by file dialog, folder dialog or drag and drop
+  - Colour images: PNG / JPEG / BMP / TIFF / WebP / GIF
+  - DICOM: single-frame and multi-frame files (CT etc.), files without an extension, JPEG / JPEG-LS / JPEG 2000 / RLE compression. The slices of a series are sorted by position
+  - NIfTI: `.nii` / `.nii.gz`. A volume is loaded as one image per slice (4D files: volume by volume)
+- **Segmentation (SAM3)**
+  - Automatic (a regular grid of points over the whole image; every object found is extracted)
+  - Point (left click: include / right click: exclude; one mask per object number)
+  - Bounding box (one mask per box)
+  - Text (a short English noun phrase; every matching object is extracted)
+  - Run on the current image only, or on all images
+- **3D segmentation** (Bounding box mode)
+  - Starts from the boxes drawn on one image and hands a box on from image to image, so that a whole stack of consecutive images is segmented
+  - The box handed on is the bounding box of the mask plus a margin. An object ends at the image where its mask has no more pixels than a given number
+  - Small separate regions are removed from the mask of every image; the size is set by the user
+- **Editing bounding boxes**
+  - Drag any edge or corner of an existing box to move it
+  - Shift + drag moves the whole box; right click / Delete removes it
+  - Boxes are kept per image and are not lost when you switch with Previous Image / Next Image
+  - "Copy from previous image" / "Copy from next image" copy the boxes of the neighbouring image to the image on display
+- **Display**
+  - A 2D view (where you work) and a 3D view that stacks the masks of several images (not only CT: colour images are stacked as well)
+  - Adjustable Window Width (WW) / Window Level (WL), CT presets
+- **Saving** (PNG, into a folder of your choice)
+  - `<image name>_mask.png`: binary mask (255 / 0)
+  - `<image name>_label.png`: label image (pixel value = object number; 16 bit if there are 256 objects or more)
+  - `<image name>_objNNN.png`: one mask per object (optional)
+  - `<image name>_overlay.png`: the displayed image with the masks drawn over it (optional)
 
-## セットアップ（Windows）
+## Setup (Windows)
 
-1. 64 bit 版の Python 3.13 または 3.12 をインストール（https://www.python.org/downloads/）
-2. `setup.bat` を実行（`.venv` を作成し、PyTorch と依存パッケージをインストール。CPU 版 / CUDA 12.6 版を選択）
-3. `run.bat` を実行
+1. Install 64-bit Python 3.13 or 3.12 (https://www.python.org/downloads/)
+2. Run `setup.bat` (creates `.venv` and installs PyTorch and the other packages; you choose the CPU build or the CUDA 12.6 build)
+3. Run `run.bat`
 
-手動で行う場合:
+By hand:
 
 ```bat
 py -3.13 -m venv .venv
@@ -50,94 +51,108 @@ py -3.13 -m venv .venv
 .venv\Scripts\python -m easysegmentator
 ```
 
-### SAM3 モデルの入手（初回のみ）
+### Getting the SAM3 model (first time only)
 
-`facebook/sam3` は利用申請が必要なモデルです（約 3.4 GB）。
+`facebook/sam3` is a gated model: access has to be requested (about 3.4 GB).
 
-1. https://huggingface.co/facebook/sam3 で利用申請し、承認を受ける
-2. https://huggingface.co/settings/tokens でアクセストークン（Read）を作成
-3. アプリのメニュー［Model］→［Set Hugging Face token...］で登録
+1. Request access at https://huggingface.co/facebook/sam3 and wait for the approval
+2. Create an access token (Read) at https://huggingface.co/settings/tokens
+3. Register it in the application: menu [Model] > [Set Hugging Face token...]
 
-初回の実行時に自動でダウンロードされます。ダウンロード済みのフォルダを使う場合は［Model］→［Set model location...］で指定できます。
+The model is downloaded automatically the first time a segmentation is run. To use a folder that was downloaded beforehand, choose [Model] > [Set model location...].
 
-## 操作
+The token does not have to be written into the code. Instead of the menu, the `HF_TOKEN` environment variable can be used.
 
-画面上の表示（メニュー、ボタン、メッセージ）は英語です。
+## Usage
 
-| 操作 | 内容 |
+| Operation | Effect |
 | --- | --- |
-| Previous Image / Next Image、PageUp / PageDown、Ctrl + ホイール | 画像の切り替え |
-| ホイール / 中ボタンドラッグ | 2D の拡大縮小 / 移動 |
-| ドラッグ（Bounding box モード） | 新しい box を入力 |
-| box の辺・角をドラッグ | その辺・角の位置を変更 |
-| Shift + box 内をドラッグ | box 全体を移動 |
-| 右クリック / Delete | box を削除 |
-| 左クリック / 右クリック / Ctrl + クリック（Point モード） | 対象点 / 対象外点 / 点を削除 |
-| F5 | 現在の画像でセグメンテーションを実行 |
-| Run 3D segmentation（Bounding box モード） | 表示中の画像の box から 3D セグメンテーションを実行 |
-| Ctrl + S | マスク画像を保存 |
+| Previous Image / Next Image, PageUp / PageDown, Ctrl + wheel | Switch images |
+| Wheel / middle button drag | Zoom / pan the 2D view |
+| Drag (Bounding box mode) | Draw a new box |
+| Drag an edge or a corner of a box | Move that edge / corner |
+| Shift + drag inside a box | Move the whole box |
+| Right click / Delete | Delete a box |
+| Left click / right click / Ctrl + click (Point mode) | Include point / exclude point / delete a point |
+| F5 | Run the segmentation on the current image |
+| Run 3D segmentation (Bounding box mode) | Run the 3D segmentation from the boxes of the image on display |
+| Ctrl + S | Save the mask images |
 
-DICOM / NIfTI 画像は、表示中の WW / WL で 8 bit に変換した画像を SAM3 に入力します。WW / WL を変えると結果も変わります。
+DICOM / NIfTI images are converted to 8 bit with the WW / WL on display, and that image is what SAM3 receives. Changing WW / WL changes the result.
 
-### 3D セグメンテーション
+### 3D segmentation
 
-CT のように、隣り合う画像で対象の位置と形が少しずつしか変わらないデータ向けの機能です。
+For data such as CT, where the position and the shape of an object change only a little from one image to the next.
 
-1. Bounding box モードで、対象がはっきり写っている画像を 1 枚選び、対象を囲む box を入力します（複数可。box 1 個が 1 オブジェクト）。
-2. 「3D segmentation」欄で条件を指定し、「Run 3D segmentation」を押します。
+1. In Bounding box mode, choose an image that shows the object clearly and draw a box around it (several boxes are possible; one box is one object).
+2. Set the values in the "3D segmentation" box and press "Run 3D segmentation".
 
-処理の流れ:
+What happens:
 
-1. 表示中の画像を、入力した box でセグメンテーションします。
-2. 得られたマスクの外接矩形を、上下左右に「Box margin」だけ広げます（画像の外にはみ出す分は切り詰めます）。
-3. その box を隣の画像に適用して、セグメンテーションします。
-4. 2 と 3 を繰り返します。マスクの画素数が「Stop at mask area <=」の値**以下**になったら、そのオブジェクトの処理をそこで終了します。終了のきっかけになったマスクは結果に残しません。画像の端に達した場合も終了します。
+1. The image on display is segmented with the boxes you drew.
+2. Small separate regions are deleted from each mask ("Remove regions <=").
+3. The bounding box of the mask that is left is enlarged by "Box margin" on every side (and cut off at the border of the image).
+4. That box is applied to the neighbouring image, which is segmented.
+5. Steps 2 to 4 are repeated. When a mask has **no more** pixels than "Stop at mask area <=", the object ends there. The mask that triggered the stop is not kept. An object also ends at the end of the stack.
 
-| 設定 | 初期値 | 内容 |
+| Setting | Default | Meaning |
 | --- | --- | --- |
-| Box margin | 5 px | マスクの外接矩形に加える余白。対象が隣の画像で大きく動く・広がる場合は大きくします |
-| Stop at mask area <= | 50 px | 終了条件。マスクの画素数がこの値以下になったら終了 |
-| Direction | Both directions | Both directions: 次の画像の方向と前の画像の方向の両方 / Next images only / Previous images only |
+| Box margin | 5 px | Added on every side of the bounding box of a mask. Increase it if the object moves or grows a lot between neighbouring images |
+| Remove regions <= | 20 px | On every image, the separate regions of a mask that have this many pixels or fewer are deleted. 0 switches the removal off |
+| Stop at mask area <= | 50 px | Stop condition: an object ends when its mask has this many pixels or fewer |
+| Direction | Both directions | Both directions: towards the next images and towards the previous images / Next images only / Previous images only |
 
-- 対象になるのは、3D 表示で積み上げられる画像（下の「3D 表示で積み上げる画像」）です。画像が 1 枚だけのときは実行できません。
-- box が複数あるときは、オブジェクトごとに独立して追跡し、終了もオブジェクトごとに判定します。オブジェクト番号（色、ラベル画像の画素値）はすべての画像で同じになります。
-- 各画像で使った box はその画像に保存されます。画像を切り替えると確認でき、修正してその画像から実行し直すこともできます。
-- 実行すると、処理が通った画像のマスクと box は置き換えられます（オブジェクトが終了した先の画像も、進む方向の端まで消去されます）。開始画像でマスクが 1 つも得られなかった場合は、ほかの画像には手を加えません。
-- 「Add to existing results」をオンにすると、ほかのオブジェクトのマスクと box を残します。新しく入力した box には、まだ使われていないオブジェクト番号が付きます。
-- 実行中は「Cancel」で中止できます。それまでに処理した画像の結果は残ります。
-- 追跡は「前の画像のマスクを囲む box」だけに頼ります。対象が画像間で大きく動く場合、途中で途切れて再び現れる場合、枝分かれする場合は追い切れません。その画像に box を入力し直して、そこから再実行してください。
+Removal of small regions:
+
+- A region is a group of mask pixels that touch each other at an edge or at a corner. A mask that consists of one large part and a few stray pixels keeps the large part only.
+- It is applied to every image of the run, the start image included, and to each object separately.
+- The stop condition counts the pixels that are left after the removal, and the box of the next image is taken from the cleaned mask. A stray region therefore neither enlarges the next box nor keeps an object alive.
+- If every region of a mask is at or below the limit, nothing is left and the object ends on that image. A value larger than the object itself deletes the object.
+- Holes inside a mask are not filled; only separate regions are deleted.
+- It is part of the 3D segmentation only. "Run (current image)" and "Run (all images)" keep the masks as SAM3 returns them.
+- The status bar reports how many regions were removed in the run.
+
+Other points:
+
+- The run covers the images that the 3D view stacks (see "Images stacked in the 3D view" below). It cannot be started when there is only one image.
+- With several boxes, every object is followed and ended independently. An object has the same number (colour, pixel value in the label image) on every image.
+- The box used on an image is stored with that image. Switch to the image to see it; you can correct it and run again from there.
+- A run replaces the masks and the boxes of the images it goes through (also beyond the place where an object ended, up to the end of the stack in the direction of the run). If the start image gives no mask at all, the other images are left alone.
+- With "Add to existing results" the masks and boxes of the other objects are kept, and a newly drawn box gets an object number that is not in use.
+- "Cancel" stops the run. The results of the images processed so far are kept.
+- The object is followed by nothing but "the box around the mask of the previous image". An object that moves far between images, disappears and comes back, or branches cannot be followed. Draw a box on that image and run again from there.
 
 ### NIfTI
 
-- ファイルに保存された 3 番目の軸に沿ってスライスします。画像名の `[slice NNN]` はその軸の番号（0 始まり）です。
-- 向きはファイルの affine から決め、DICOM ビューアと同じ向きで表示します（アキシャル: 画面の左が患者の右、上が前。コロナル・サジタル: 上が頭側）。affine が使えないファイルは RAS+ とみなします。
-- NIfTI には撮像装置の種類が記録されないため、CT 用プリセットは NIfTI では常に選べます。
-- 保存されるマスク PNG は表示と同じ向きの 2D 画像です。NIfTI 形式でのマスク保存には対応していません。
+- The volume is sliced along the third axis stored in the file. `[slice NNN]` in the image name is the index along that axis (starting at 0).
+- The orientation is taken from the affine of the file, and the image is displayed as DICOM viewers do (axial: patient right on the left of the screen, anterior at the top; coronal and sagittal: head at the top). A file without a usable affine is taken as RAS+.
+- NIfTI does not record the type of scanner, so the CT presets can always be chosen for NIfTI.
+- The mask PNG files are 2D images in the orientation on display. Saving masks in NIfTI format is not supported.
 
-### 3D 表示で積み上げる画像
+### Images stacked in the 3D view
 
-- DICOM シリーズ・NIfTI ボリュームを表示中: そのスライスを、ファイルに記録された画素の大きさとスライス間隔で積み上げます。
-- それ以外の画像（PNG / JPEG、単独の DICOM など）を表示中: 表示中の画像と同じ大きさの画像を、一覧の順に積み上げます。大きさの違う画像は含めません。画像どうしの間隔は「3D: image spacing」（画素単位、初期値 1）で指定します。
+- A DICOM series or a NIfTI volume is on display: its slices are stacked with the pixel size and the slice distance recorded in the files.
+- Any other image is on display (PNG / JPEG, a single DICOM file, ...): the images of the same size as the image on display are stacked in list order. Images of another size are left out. The distance between the images is set with "3D: image spacing" (in pixels, default 1).
 
-3D 表示の色はオブジェクト番号で決まります。Bounding box（box の番号）と Point（オブジェクト番号）ではスライス間で番号が対応しますが、Automatic と Text ではスライスごとに番号が付くため対応しません。その場合は「3D: show all objects as one」を使ってください。
+The colour in the 3D view is decided by the object number. With Bounding box (number of the box) and Point (object number) the numbers correspond between slices. With Automatic and Text every slice is numbered by itself, so they do not correspond; use "3D: show all objects as one" in that case.
 
-## テスト
+## Tests
 
 ```
 python -m pip install pytest
 python -m pytest
 ```
 
-SAM3 を呼び出す部分は、ランダムな重みの極小モデル（transformers の実際の SAM3 クラス）で動かしています。入出力の形とプロンプトの受け渡しを確かめるもので、セグメンテーションの精度は確かめていません。
+The code that calls SAM3 is run with very small models with random weights (the real SAM3 classes of transformers). This checks the shapes of the inputs and outputs and that the prompts arrive; it does not check the quality of the segmentation.
 
-3D セグメンテーションの box の引き継ぎと終了条件は、「box 内の明るい画素をマスクにする」代用の処理で確かめています。
+The hand-over of the boxes, the stop condition and the removal of small regions of the 3D segmentation are checked with a stand-in for SAM3 ("the bright pixels inside the box are the mask", optionally with a small stray region added to every mask).
 
-## 検証していないこと
+## Not verified
 
-開発は Linux 上で行いました。次の点は未確認です。
+The application was developed on Linux. The following has not been checked:
 
-- `facebook/sam3` の実際の重みでの動作と精度、処理時間、必要メモリ
-- 3D セグメンテーションを実際の SAM3 と実際の CT で使ったときの追跡のしやすさ（どの程度の枚数を追えるか、適切な Box margin と終了条件の値）。初期値の 5 px / 50 px は仮の値です
-- 実際の撮像データから作られた NIfTI ファイルでの向き（テストは nibabel で作成した合成ファイルのみ）
-- Windows での動作（`setup.bat` / `run.bat` を含む）
-- GPU（CUDA 版 PyTorch）での動作
+- Operation, accuracy, run time and memory use with the real weights of `facebook/sam3`
+- How well the 3D segmentation follows an object with the real SAM3 on real CT data (over how many images, and which Box margin, region size and stop area are suitable). The defaults of 5 px / 20 px / 50 px are provisional
+- The orientation of NIfTI files made from real scans (the tests use synthetic files written with nibabel only)
+- Operation on Windows (including `setup.bat` / `run.bat`)
+- Operation on a GPU (CUDA build of PyTorch)

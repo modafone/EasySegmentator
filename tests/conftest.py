@@ -129,6 +129,21 @@ def dialogs(monkeypatch):
     return shown
 
 
+def dispose(window) -> None:
+    """Close a window and delete it.
+
+    A window that is only closed keeps its OpenGL widget alive (about 45 MB each with a real
+    OpenGL context), which adds up over the GUI tests.
+    """
+    from PySide6 import QtCore, QtWidgets
+
+    window.close()
+    window.deleteLater()
+    app = QtWidgets.QApplication.instance()
+    app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
 def wait_idle(window, timeout=60.0):
     """Process events until the running segmentation of ``window`` has finished."""
     from PySide6 import QtCore, QtWidgets
