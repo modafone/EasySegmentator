@@ -1,4 +1,4 @@
-# EasySegmentator
+# 2D/3D Image Segmentation Tool Supporting Multiple Imaging Modalities (Developed in RSNA 2026 Vibe Coding Hackathon)
 
 We developed a tool that uses a Vision Foundation Model (Segment Anything Model 3) capable of handling a wide range of image types to segment target regions in 2D and 3D images with minimal manual input. By reducing the annotation workload for physicians and AI developers, this tool helps accelerate the development of medical AI.
 
