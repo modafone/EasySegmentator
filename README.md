@@ -2,7 +2,9 @@
 
 A Windows desktop application (Python / PySide6) that segments images with Segment Anything Model 3 (SAM3, `facebook/sam3`) and saves the mask images to a local folder.
 
-![screenshot](docs/screenshot.png)
+![screenshot]([docs/screenshot.png](https://github.com/user-attachments/assets/6469978a-1634-459f-aba6-26ade30759f8))
+
+https://github.com/user-attachments/assets/6469978a-1634-459f-aba6-26ade30759f8
 
 Note: this screenshot only illustrates the layout of the window. It was made with synthetic CT-like data, and the masks come from a stand-in for SAM3 (a threshold inside each box). It is not real SAM3 output. Boxes were drawn on one image out of 40 (image 21); "Run 3D segmentation" produced the masks of the other images.
 
