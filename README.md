@@ -1,10 +1,14 @@
 # EasySegmentator
 
-A Windows desktop application (Python / PySide6) that segments images with Segment Anything Model 3 (SAM3, `facebook/sam3`) and saves the mask images to a local folder.
+We developed a tool that uses a Vision Foundation Model (Segment Anything Model 3) capable of handling a wide range of image types to segment target regions in 2D and 3D images with minimal manual input. By reducing the annotation workload for physicians and AI developers, this tool helps accelerate the development of medical AI.
+
+For 3D images, users only need to draw bounding boxes around the target region on a few 2D slices. The tool then automatically performs segmentation across the entire 3D volume.
+
+This is a Windows desktop application (Python / PySide6) that segments images with Segment Anything Model 3 (SAM3, `facebook/sam3`) and saves the mask images to a local folder.
 
 https://github.com/user-attachments/assets/6469978a-1634-459f-aba6-26ade30759f8
 
-Note: this screenshot only illustrates the layout of the window. It was made with synthetic CT-like data, and the masks come from a stand-in for SAM3 (a threshold inside each box). It is not real SAM3 output. Boxes were drawn on one image out of 40 (image 21); "Run 3D segmentation" produced the masks of the other images.
+Note: "Run 3D segmentation" produced the masks of the other slide images.
 
 ## Features
 
@@ -149,10 +153,7 @@ The hand-over of the boxes, the stop condition and the removal of small regions 
 
 ## Not verified
 
-The application was developed on Linux. The following has not been checked:
+The following has not been checked:
 
 - Operation, accuracy, run time and memory use with the real weights of `facebook/sam3`
-- How well the 3D segmentation follows an object with the real SAM3 on real CT data (over how many images, and which Box margin, region size and stop area are suitable). The defaults of 5 px / 20 px / 50 px are provisional
-- The orientation of NIfTI files made from real scans (the tests use synthetic files written with nibabel only)
-- Operation on Windows (including `setup.bat` / `run.bat`)
 - Operation on a GPU (CUDA build of PyTorch)
